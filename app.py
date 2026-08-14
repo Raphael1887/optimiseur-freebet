@@ -112,6 +112,14 @@ if st.button(f"🔍 Chercher les meilleurs matchs sur {nom_bookmaker}"):
                     
                     home_team = match['home_team']
                     away_team = match['away_team']
+                    heure_match_brute = match.get('commence_time', '')
+                    
+                    # Conversion de l'heure UTC en heure française (Paris)
+                    try:
+                        dt = pd.to_datetime(heure_match_brute)
+                        date_formattee = dt.tz_convert('Europe/Paris').strftime('%d/%m/%Y %H:%M')
+                    except:
+                        date_formattee = heure_match_brute # Fallback au cas où
                     
                     cote_1 = next((o["price"] for o in h2h["outcomes"] if o["name"] == home_team), None)
                     cote_2 = next((o["price"] for o in h2h["outcomes"] if o["name"] == away_team), None)
@@ -122,6 +130,7 @@ if st.button(f"🔍 Chercher les meilleurs matchs sur {nom_bookmaker}"):
                         
                         matchs_bookie.append({
                             "Championnat": CHAMPIONNATS_FR.get(sport, sport),
+                            "Date": date_formattee,
                             "Home": home_team,
                             "Away": away_team,
                             "cotes": cotes,
@@ -157,10 +166,11 @@ if st.button(f"🔍 Chercher les meilleurs matchs sur {nom_bookmaker}"):
         st.subheader("🏆 Meilleure combinaison trouvée")
         st.metric(label="Taux de conversion global", value=f"{meilleur_taux * 100:.2f} %".replace(".", ","))
         
-        # --- FORMATAGE AVEC VIRGULES POUR EXCEL ---
+        # --- NOUVEAU TABLEAU FORMATÉ POUR EXCEL ---
         lignes_tableau = []
         for match in meilleure_combo:
             lignes_tableau.append({
+                "Date": match["Date"],
                 "Équipe 1": match["Home"],
                 "Nul (Texte)": "NUL",
                 "Équipe 2": match["Away"],
