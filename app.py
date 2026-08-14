@@ -73,8 +73,13 @@ def calculer_trj(cotes):
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_all_odds():
     tous_les_matchs = []
+    api_error = None
     with httpx.Client(timeout=15.0) as client:
         for sport in CHAMPIONNATS:
+            # S'il y a déjà eu une erreur fatale (comme quota dépassé), on arrête de spammer l'API
+            if api_error: 
+                break
+                
             url = f"https://api.the-odds-api.com/v4/sports/{sport}/odds/"
             response = client.get(url, params={
                 "apiKey": API_KEY, 
@@ -85,7 +90,10 @@ def fetch_all_odds():
             if response.status_code == 200:
                 events = response.json()
                 tous_les_matchs.extend([(sport, match) for match in events])
-    return tous_les_matchs
+            else:
+                api_error = f"Erreur {response.status_code} sur {sport}: {response.text}"
+                
+    return tous_les_matchs, api_error
 
 # --- INTERFACE STREAMLIT ---
 st.set_page_config(page_title="Optimiseur de Freebets", page_icon="⚽", layout="centered")
@@ -93,7 +101,7 @@ st.title("⚽ Optimiseur de Freebets")
 
 if st.button(f"🔄 Rafraîchir les cotes (Consomme {len(CHAMPIONNATS)} crédits)"):
     fetch_all_odds.clear()
-    st.success("Cache vidé. Les cotes seront mises à jour lors de la prochaine recherche.")
+    st.success("Cache vidé. Clique sur le bouton de recherche ci-dessous pour actualiser.")
 
 nom_bookmaker = st.selectbox("Choisis ton bookmaker :", list(BOOKMAKERS.keys()))
 bookmaker_key = BOOKMAKERS[nom_bookmaker]
@@ -102,7 +110,15 @@ if st.button(f"🔍 Chercher les meilleurs matchs sur {nom_bookmaker}"):
     matchs_bookie = []
     
     with st.spinner("Analyse des cotes en cours..."):
-        raw_data = fetch_all_odds()
+        # On récupère maintenant les données ET les éventuelles erreurs
+        raw_data, api_error = fetch_all_odds()
+        
+        # Affichage de l'erreur s'il y en a une
+        if api_error:
+            st.error("🚨 L'API a bloqué la requête :")
+            st.code(api_error)
+            if "429" in api_error or "requests limit" in api_error.lower():
+                st.warning("💡 C'est l'erreur 429 : Tu as consommé tes 500 requêtes gratuites. Il faut utiliser une nouvelle clé API ou attendre le mois prochain.")
         
         for sport, match in raw_data:
             data_bookie = next((b for b in match.get("bookmakers", []) if bookmaker_key in b["key"].lower()), None)
@@ -114,12 +130,11 @@ if st.button(f"🔍 Chercher les meilleurs matchs sur {nom_bookmaker}"):
                     away_team = match['away_team']
                     heure_match_brute = match.get('commence_time', '')
                     
-                    # Conversion de l'heure UTC en heure française (Paris)
                     try:
                         dt = pd.to_datetime(heure_match_brute)
                         date_formattee = dt.tz_convert('Europe/Paris').strftime('%d/%m/%Y %H:%M')
                     except:
-                        date_formattee = heure_match_brute # Fallback au cas où
+                        date_formattee = heure_match_brute
                     
                     cote_1 = next((o["price"] for o in h2h["outcomes"] if o["name"] == home_team), None)
                     cote_2 = next((o["price"] for o in h2h["outcomes"] if o["name"] == away_team), None)
@@ -138,9 +153,9 @@ if st.button(f"🔍 Chercher les meilleurs matchs sur {nom_bookmaker}"):
                             "TRJ": calculer_trj(cotes)
                         })
 
-    if not matchs_bookie:
-        st.warning(f"Aucun match trouvé pour {nom_bookmaker} actuellement.")
-    else:
+    if not matchs_bookie and not api_error:
+        st.warning(f"Aucun match trouvé pour {nom_bookmaker} actuellement. (Le bookmaker n'a peut-être pas encore sorti ses cotes pour ces championnats).")
+    elif matchs_bookie:
         st.success(f"✅ {len(matchs_bookie)} matchs analysés avec succès.")
         
         matchs_tries = sorted(matchs_bookie, key=lambda x: x["Score Indiv"], reverse=True)[:15]
@@ -166,7 +181,6 @@ if st.button(f"🔍 Chercher les meilleurs matchs sur {nom_bookmaker}"):
         st.subheader("🏆 Meilleure combinaison trouvée")
         st.metric(label="Taux de conversion global", value=f"{meilleur_taux * 100:.2f} %".replace(".", ","))
         
-        # --- NOUVEAU TABLEAU FORMATÉ POUR EXCEL ---
         lignes_tableau = []
         for match in meilleure_combo:
             lignes_tableau.append({
@@ -181,5 +195,4 @@ if st.button(f"🔍 Chercher les meilleurs matchs sur {nom_bookmaker}"):
             })
             
         df_results = pd.DataFrame(lignes_tableau)
-        
         st.dataframe(df_results, use_container_width=True, hide_index=True)
