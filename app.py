@@ -32,7 +32,7 @@ CHAMPIONNATS_FR = {
     "soccer_belgium_first_div": "Pro League (Belgique)",
     "soccer_turkey_super_league": "Süper Lig (Turquie)",
     "soccer_switzerland_superleague": "Super League (Suisse)",
-    "soccer_scotland_premiership": "Premiership (Écosse)",
+    "soccer_spl": "Premiership (Écosse)",
     "soccer_greece_super_league": "Super League (Grèce)",
     "soccer_denmark_superliga": "Superliga (Danemark)",
     "soccer_brazil_campeonato": "Serie A (Brésil)",
@@ -76,10 +76,6 @@ def fetch_all_odds():
     api_error = None
     with httpx.Client(timeout=15.0) as client:
         for sport in CHAMPIONNATS:
-            # S'il y a déjà eu une erreur fatale (comme quota dépassé), on arrête de spammer l'API
-            if api_error: 
-                break
-                
             url = f"https://api.the-odds-api.com/v4/sports/{sport}/odds/"
             response = client.get(url, params={
                 "apiKey": API_KEY, 
@@ -87,11 +83,19 @@ def fetch_all_odds():
                 "markets": MARKETS, 
                 "dateFormat": "iso"
             })
+            
             if response.status_code == 200:
                 events = response.json()
                 tous_les_matchs.extend([(sport, match) for match in events])
+            elif response.status_code == 429:
+                api_error = "Erreur 429 : Quota dépassé. Tu as consommé tes 500 requêtes gratuites."
+                break  # On arrête tout uniquement si le quota est vide
+            elif response.status_code == 401:
+                api_error = "Erreur 401 : Clé API invalide."
+                break  # On arrête tout uniquement si la clé est mauvaise
             else:
-                api_error = f"Erreur {response.status_code} sur {sport}: {response.text}"
+                # Si c'est une erreur 404 (Sport inconnu/hors saison), on l'ignore en silence et on passe au suivant !
+                continue
                 
     return tous_les_matchs, api_error
 
