@@ -50,7 +50,6 @@ BOOKMAKERS = {
     "Betclic (FR)": "betclic_fr",
     "Unibet (FR)": "unibet_fr",
     "Winamax (FR)": "winamax_fr",
-    "Pinnacle (International)": "pinnacle"
 }
 
 def calculer_conversion_individuelle(cotes):
