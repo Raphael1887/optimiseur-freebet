@@ -103,7 +103,11 @@ def fetch_all_odds():
 st.set_page_config(page_title="Optimiseur de Freebets", page_icon="⚽", layout="centered")
 st.title("⚽ Optimiseur de Freebets")
 
-if st.button(f"🔄 Rafraîchir les cotes (Consomme {len(CHAMPIONNATS)} crédits)"):
+# Calcule dynamiquement le multiplicateur en fonction du nombre de régions (ex: "eu,uk" = 2)
+multiplicateur_region = len(REGIONS.split(','))
+cout_reel = len(CHAMPIONNATS) * multiplicateur_region
+
+if st.button(f"🔄 Rafraîchir les cotes (Consomme {cout_reel} crédits)"):
     fetch_all_odds.clear()
     st.success("Cache vidé. Clique sur le bouton de recherche ci-dessous pour actualiser.")
 
