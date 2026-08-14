@@ -3,11 +3,14 @@ import httpx
 import itertools
 import pandas as pd
 
-# Configuration API
+# --- CONFIGURATION API AVEC ROTATION ---
 try:
-    API_KEY = st.secrets["ODDS_API_KEY"]
+    # On récupère les clés depuis les Secrets Streamlit (séparées par des virgules)
+    api_keys_str = st.secrets["ODDS_API_KEYS"]
+    API_KEYS = [k.strip() for k in api_keys_str.split(",")]
 except:
-    API_KEY = "4a4b5af7d9fb4103dc127ed09ac6abcc"
+    # Fallback local de secours (NE METS JAMAIS TES VRAIES CLES ICI SUR GITHUB PUBLIC)
+    API_KEYS = ["CLE_SECOURS_1", "CLE_SECOURS_2"]
 
 REGIONS = "eu"
 MARKETS = "h2h"
@@ -46,7 +49,7 @@ BOOKMAKERS = {
     "Betclic": "betclic",
     "Unibet": "unibet",
     "Winamax": "winamax",
-    "Bet365": "bet365"
+    "Pinnacle (International)": "pinnacle"
 }
 
 def calculer_conversion_individuelle(cotes):
@@ -74,38 +77,50 @@ def calculer_trj(cotes):
 def fetch_all_odds():
     tous_les_matchs = []
     api_error = None
+    cle_index = 0  # On commence avec la première clé de la liste
+    
     with httpx.Client(timeout=15.0) as client:
         for sport in CHAMPIONNATS:
-            url = f"https://api.the-odds-api.com/v4/sports/{sport}/odds/"
-            response = client.get(url, params={
-                "apiKey": API_KEY, 
-                "regions": REGIONS, 
-                "markets": MARKETS, 
-                "dateFormat": "iso"
-            })
-            
-            if response.status_code == 200:
-                events = response.json()
-                tous_les_matchs.extend([(sport, match) for match in events])
-            elif response.status_code == 429:
-                api_error = "Erreur 429 : Quota dépassé. Tu as consommé tes 500 requêtes gratuites."
-                break  # On arrête tout uniquement si le quota est vide
-            elif response.status_code == 401:
-                api_error = "Erreur 401 : Clé API invalide."
-                break  # On arrête tout uniquement si la clé est mauvaise
-            else:
-                # Si c'est une erreur 404 (Sport inconnu/hors saison), on l'ignore en silence et on passe au suivant !
-                continue
+            # Si on a épuisé toutes les clés, on arrête la boucle
+            if api_error and "Toutes les clés" in api_error:
+                break
                 
+            succes = False
+            
+            # Tant qu'on n'a pas réussi à récupérer le sport ET qu'il reste des clés à tester
+            while not succes and cle_index < len(API_KEYS):
+                cle_active = API_KEYS[cle_index]
+                url = f"https://api.the-odds-api.com/v4/sports/{sport}/odds/"
+                
+                response = client.get(url, params={
+                    "apiKey": cle_active, 
+                    "regions": REGIONS, 
+                    "markets": MARKETS, 
+                    "dateFormat": "iso"
+                })
+                
+                if response.status_code == 200:
+                    # Succès : On ajoute les matchs et on passe au sport suivant
+                    events = response.json()
+                    tous_les_matchs.extend([(sport, match) for match in events])
+                    succes = True
+                    api_error = None
+                elif response.status_code == 429 or response.status_code == 401:
+                    # Quota dépassé (429) ou Clé invalide (401) : On passe à la clé suivante !
+                    cle_index += 1
+                    if cle_index >= len(API_KEYS):
+                        api_error = "Erreur 429 : Toutes tes clés API ont épuisé leur quota."
+                else:
+                    # Erreur 404 (Sport inconnu) : on ignore silencieusement et on passe au sport suivant
+                    succes = True 
+                    
     return tous_les_matchs, api_error
 
 # --- INTERFACE STREAMLIT ---
 st.set_page_config(page_title="Optimiseur de Freebets", page_icon="⚽", layout="centered")
 st.title("⚽ Optimiseur de Freebets")
 
-# Calcule dynamiquement le multiplicateur en fonction du nombre de régions (ex: "eu,uk" = 2)
-multiplicateur_region = len(REGIONS.split(','))
-cout_reel = len(CHAMPIONNATS) * multiplicateur_region
+cout_reel = len(CHAMPIONNATS) * len(REGIONS.split(','))
 
 if st.button(f"🔄 Rafraîchir les cotes (Consomme {cout_reel} crédits)"):
     fetch_all_odds.clear()
@@ -118,15 +133,11 @@ if st.button(f"🔍 Chercher les meilleurs matchs sur {nom_bookmaker}"):
     matchs_bookie = []
     
     with st.spinner("Analyse des cotes en cours..."):
-        # On récupère maintenant les données ET les éventuelles erreurs
         raw_data, api_error = fetch_all_odds()
         
-        # Affichage de l'erreur s'il y en a une
         if api_error:
             st.error("🚨 L'API a bloqué la requête :")
-            st.code(api_error)
-            if "429" in api_error or "requests limit" in api_error.lower():
-                st.warning("💡 C'est l'erreur 429 : Tu as consommé tes 500 requêtes gratuites. Il faut utiliser une nouvelle clé API ou attendre le mois prochain.")
+            st.warning(api_error)
         
         for sport, match in raw_data:
             data_bookie = next((b for b in match.get("bookmakers", []) if bookmaker_key in b["key"].lower()), None)
@@ -162,7 +173,7 @@ if st.button(f"🔍 Chercher les meilleurs matchs sur {nom_bookmaker}"):
                         })
 
     if not matchs_bookie and not api_error:
-        st.warning(f"Aucun match trouvé pour {nom_bookmaker} actuellement. (Le bookmaker n'a peut-être pas encore sorti ses cotes pour ces championnats).")
+        st.warning(f"Aucun match trouvé pour {nom_bookmaker} actuellement.")
     elif matchs_bookie:
         st.success(f"✅ {len(matchs_bookie)} matchs analysés avec succès.")
         
