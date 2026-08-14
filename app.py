@@ -9,7 +9,7 @@ try:
 except:
     API_KEY = "4a4b5af7d9fb4103dc127ed09ac6abcc"
 
-REGIONS = "eu,uk"
+REGIONS = "eu"
 MARKETS = "h2h"
 
 # Dictionnaire pour traduire les championnats en français
