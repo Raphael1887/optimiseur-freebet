@@ -45,10 +45,11 @@ CHAMPIONNATS_FR = {
 
 CHAMPIONNATS = list(CHAMPIONNATS_FR.keys())
 
+# NOUVEAU DICTIONNAIRE (Avec les bookmakers 100% Français)
 BOOKMAKERS = {
-    "Betclic": "betclic",
-    "Unibet": "unibet",
-    "Winamax": "winamax",
+    "Betclic (FR)": "betclic_fr",
+    "Unibet (FR)": "unibet_fr",
+    "Winamax (FR)": "winamax_fr",
     "Pinnacle (International)": "pinnacle"
 }
 
