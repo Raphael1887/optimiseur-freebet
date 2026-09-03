@@ -177,7 +177,7 @@ if st.button(f"🔍 Chercher les meilleurs matchs sur {nom_bookmaker}"):
     elif matchs_bookie:
         st.success(f"✅ {len(matchs_bookie)} matchs analysés avec succès.")
         
-        matchs_tries = sorted(matchs_bookie, key=lambda x: x["Score Indiv"], reverse=True)[:15]
+        matchs_tries = sorted(matchs_bookie, key=lambda x: x["TRJ"], reverse=True)[:15]
         combinaisons = list(itertools.combinations(matchs_tries, 3))
         
         meilleure_combo = None
