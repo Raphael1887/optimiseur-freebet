@@ -41,7 +41,7 @@ CHAMPIONNATS_FR = {
     "soccer_brazil_campeonato": "Serie A (Brésil)",
     "soccer_usa_mls": "MLS (USA)",
     "soccer_argentina_primera_division": "Primera Division (Argentine)",
-    "soccer_uefa_nations_league"
+    "soccer_uefa_nations_league": "Ligue des Nations (UEFA)"
 }
 
 CHAMPIONNATS = list(CHAMPIONNATS_FR.keys())
