@@ -32,7 +32,7 @@ CHAMPIONNATS_FR = {
 }
 CHAMPIONNATS = list(CHAMPIONNATS_FR.keys())
 
-# RESTAURATION DU CIBLAGE STRICT ANJ
+# CIBLAGE STRICT ANJ (FRANCE)
 BOOKMAKERS = {
     "Betclic (FR)": "betclic_fr",
     "Unibet (FR)": "unibet_fr",
@@ -142,7 +142,6 @@ if st.sidebar.button(f"🔄 Rafraîchir toutes les cotes API"):
     fetch_all_odds.clear()
     st.sidebar.success("Cache vidé !")
 
-# Récupération globale des données
 raw_data, api_error = fetch_all_odds()
 
 # ==========================================
@@ -161,7 +160,6 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
             if api_error: st.error(api_error)
             
             for sport, match in raw_data:
-                # ÉGALITÉ STRICTE (==) POUR SÉCURISER L'EXTRACTION FR
                 data_bookie = next((b for b in match.get("bookmakers", []) if bookmaker_key == b["key"].lower()), None)
                 if data_bookie:
                     h2h = next((m for m in data_bookie["markets"] if m["key"] == "h2h"), None)
@@ -257,7 +255,6 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                         b_key = b["key"].lower()
                         bookie_name = None
                         
-                        # ÉGALITÉ STRICTE (==) POUR SÉCURISER L'EXTRACTION FR CROISÉE
                         if b_key == "winamax_fr" and "Winamax" in budgets_actifs: bookie_name = "Winamax"
                         elif b_key == "betclic_fr" and "Betclic" in budgets_actifs: bookie_name = "Betclic"
                         elif b_key == "unibet_fr" and "Unibet" in budgets_actifs: bookie_name = "Unibet"
@@ -274,7 +271,7 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                         trj_moyen = np.mean([calculer_trj(cotes_bookies[b]) for b in cotes_bookies])
                         dict_matchs[match_id] = {
                             "Home": match['home_team'], "Away": match['away_team'],
-                            "Date": date_formattee,
+                            "Date": date_formattee, "Championnat": CHAMPIONNATS_FR.get(sport, sport),
                             "cotes": cotes_bookies, "TRJ_moyen": trj_moyen
                         }
 
@@ -314,9 +311,9 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
 
                     total_utilise = sum(budgets_actifs.values())
                     taux_conversion = (meilleur_profit / total_utilise) * 100
-                    
                     nb_tickets = sum(1 for allocs in meilleure_allocation.values() for mise in allocs if mise >= 0.10)
 
+                    # --- AFFICHAGE DES RÉSULTATS GLOBAUX ---
                     st.markdown("---")
                     c1, c2 = st.columns(2)
                     c1.success(f"**{meilleur_profit:.2f} €**\n\nCash après conversion")
@@ -326,8 +323,29 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                     c3.metric("Tickets à placer", nb_tickets)
                     c4.metric("Freebets utilisés", f"{total_utilise:.2f} €")
 
-                    st.markdown("### 📋 Détail des tickets à placer")
+                    # --- NOUVEAU BLOC : RÉCAPITULATIF DES COTES ---
+                    st.markdown("### 📊 Récapitulatif des cotes sélectionnées")
+                    st.caption("Vérifiez ces cotes sur les sites des bookmakers avant de placer vos paris.")
                     
+                    colonnes_recap = st.columns(nb_matchs)
+                    for idx_match, match in enumerate(meilleur_combo):
+                        with colonnes_recap[idx_match]:
+                            st.markdown(f"**Match {idx_match + 1}** : {match['Championnat']}\n\n**{match['Home']} - {match['Away']}**\n*(Date : {match['Date']})*")
+                            
+                            donnees_recap = []
+                            for b_name in budgets_actifs.keys():
+                                donnees_recap.append({
+                                    "Bookmaker": b_name,
+                                    "1": f"{match['cotes'][b_name][0]:.2f}",
+                                    "N": f"{match['cotes'][b_name][1]:.2f}",
+                                    "2": f"{match['cotes'][b_name][2]:.2f}"
+                                })
+                            
+                            df_recap = pd.DataFrame(donnees_recap)
+                            st.dataframe(df_recap, use_container_width=True, hide_index=True)
+
+                    # --- AFFICHAGE DES TICKETS ---
+                    st.markdown("### 📋 Détail des tickets à placer")
                     outcomes_indices = list(itertools.product([0, 1, 2], repeat=nb_matchs))
                     
                     def nom_issue(match, idx):
