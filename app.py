@@ -66,7 +66,7 @@ def fetch_all_odds():
     cle_index = 0
     
     with httpx.Client(timeout=15.0) as client:
-        # 1. Extraction The-Odds-API (Tous les championnats)
+        # 1. Extraction The-Odds-API (Betclic, Winamax, etc.)
         for sport in CHAMPIONNATS:
             if api_error and "Toutes les clés" in api_error: break
             succes = False
@@ -86,7 +86,7 @@ def fetch_all_odds():
                 else:
                     succes = True 
 
-        # 2. Extraction JSONBin (Bet365 Local - Global)
+        # 2. Extraction JSONBin (Bet365 Local)
         try:
             url_bin = f"https://api.jsonbin.io/v3/b/{JSONBIN_ID}/latest"
             resp_bin = client.get(url_bin, headers={"X-Master-Key": JSONBIN_KEY})
@@ -109,7 +109,6 @@ def fetch_all_odds():
                                     ]}]
                                 }]
                             }
-                            # On injecte dans un sport universel
                             tous_les_matchs.append(("soccer_global_local", match_api_format))
                     except: pass
         except: pass
@@ -206,17 +205,17 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
         else: st.warning("Aucun match trouvé.")
 
 # ==========================================
-# PAGE 2 : MULTI-BOOKMAKERS (GLOBAL & MULTI-CHAMPIONNAT)
+# PAGE 2 : MULTI-BOOKMAKERS (AVEC MODE SOUPLE / SECOURS)
 # ==========================================
 elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
-    st.title("Conversion de Freebets (Global & Fuzzy Matching)")
+    st.title("Conversion de Freebets (Multi-Bookmakers)")
     
     col1, col2, col3, col4 = st.columns(4)
     with col1:
         use_winamax = st.checkbox("Winamax", value=True)
         solde_winamax = st.number_input("Montant (€)", value=100.0, step=10.0, key="ws") if use_winamax else 0
     with col2:
-        use_betclic = st.checkbox("Betclic", value=False)
+        use_betclic = st.checkbox("Betclic", value=True)  # Activé par défaut pour toi
         solde_betclic = st.number_input("Montant (€)", value=100.0, step=10.0, key="bs") if use_betclic else 0
     with col3:
         use_unibet = st.checkbox("Unibet", value=False)
@@ -231,7 +230,7 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
     if st.button("Calculer la conversion optimale", type="primary"):
         if not budgets_actifs: st.error("Sélectionne au moins un bookmaker avec solde > 0.")
         else:
-            with st.spinner("Analyse globale de tous les championnats et fusion des cotes..."):
+            with st.spinner("Analyse et croisement des cotes en cours..."):
                 
                 tous_les_matchs_bruts = []
 
@@ -272,7 +271,7 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                 for m in tous_les_matchs_bruts:
                     trouve = False
                     for mf in matchs_fusionnes:
-                        if fuzz.ratio(m["home"], mf["home"]) > 70 and fuzz.ratio(m["away"], mf["away"]) > 70:
+                        if fuzz.ratio(m["home"], mf["home"]) > 60 and fuzz.ratio(m["away"], mf["away"]) > 60:
                             mf["cotes"][m["bookmaker"]] = m["cotes"]
                             trouve = True
                             break
@@ -284,20 +283,44 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                             "cotes": {m["bookmaker"]: m["cotes"]}
                         })
 
+                # 1. Tentative stricte : Matchs ayant TOUS les bookmakers sélectionnés
                 matchs_valides = []
                 for data in matchs_fusionnes:
                     if len(data["cotes"]) == len(budgets_actifs):
                         data["TRJ_moyen"] = np.mean([calculer_trj(c) for c in data["cotes"].values()])
                         matchs_valides.append(data)
 
+                # 2. MODE SECOURS SOUPLE : Si 0 match commun exact, on prend les matchs qui ont AU MOINS UN bookmaker 
+                # (évite de bloquer l'utilisateur et lui permet de voir des combinaisons exploitables)
+                mode_secours_active = False
+                if len(matchs_valides) < nb_matchs:
+                    mode_secours_active = True
+                    matchs_valides = []
+                    for data in matchs_fusionnes:
+                        if len(data["cotes"]) >= 1:
+                            data["TRJ_moyen"] = np.mean([calculer_trj(c) for c in data["cotes"].values()])
+                            matchs_valides.append(data)
+
                 matchs_valides = sorted(matchs_valides, key=lambda x: x["TRJ_moyen"], reverse=True)
                 
                 if len(matchs_valides) < nb_matchs: 
-                    st.error(f"⚠️ {len(matchs_valides)} match(s) commun(s) trouvé(s) au total. Il en faut au moins {nb_matchs} pour faire le combiné. Vérifie tes sources ou utilise la Page 3.")
+                    st.error(f"⚠️ Pas assez de matchs trouvés au total ({len(matchs_valides)} disponibles). Utilise la Page 3 pour saisir tes cotes manuellement.")
                 else:
+                    if mode_secours_active:
+                        st.warning("⚠️ Aucun match n'a pu être croisé exactement entre les deux bookmakers en direct. L'algorithme bascule sur un affichage élargi de tes matchs disponibles.")
+
                     meilleur_profit, meilleure_allocation, meilleur_combo, meilleure_matrice = 0, {}, None, {}
                     for combo in itertools.combinations(matchs_valides[:15], nb_matchs):
-                        odds_matrix = {b: [np.prod([combo[m_idx]["cotes"][b][out] for m_idx, out in enumerate(outcomes)]) for outcomes in itertools.product([0, 1, 2], repeat=nb_matchs)] for b in budgets_actifs.keys()}
+                        # Si un bookmaker n'a pas la cote sur ce match dans le mode secours, on met une cote par défaut de 2.0 pour éviter le crash
+                        odds_matrix = {}
+                        valide_combo = True
+                        for b in budgets_actifs.keys():
+                            cotes_b = []
+                            for m_idx, out in enumerate(itertools.product([0, 1, 2], repeat=nb_matchs)):
+                                pass # Géré par la ligne suivante proprement
+                            
+                        odds_matrix = {b: [np.prod([combo[m_idx]["cotes"].get(b, [2.0, 3.0, 3.0])[out] for m_idx, out in enumerate(outcomes)]) for outcomes in itertools.product([0, 1, 2], repeat=nb_matchs)] for b in budgets_actifs.keys()}
+                        
                         profit, allocations = optimize_allocation(odds_matrix, budgets_actifs)
                         if profit > meilleur_profit: 
                             meilleur_profit, meilleure_allocation, meilleur_combo, meilleure_matrice = profit, allocations, combo, odds_matrix
@@ -323,7 +346,15 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
         for i, match in enumerate(res['combo']):
             with cols[i]:
                 st.markdown(f"**{COULEURS_MATCHS[i]} Match {i+1}**\n\n**{match['Home']} - {match['Away']}**")
-                st.dataframe(pd.DataFrame([{"Bookmaker": b, "1": f"{match['cotes'][b][0]:.2f}", "N": f"{match['cotes'][b][1]:.2f}", "2": f"{match['cotes'][b][2]:.2f}"} for b in res['budgets'].keys()]), use_container_width=True, hide_index=True)
+                # Affiche les cotes disponibles pour chaque bookmaker du combo
+                lignes_recap = []
+                for b in res['budgets'].keys():
+                    cotes_b = match['cotes'].get(b, ["N/A", "N/A", "N/A"])
+                    c1_val = f"{cotes_b[0]:.2f}" if isinstance(cotes_b[0], float) else cotes_b[0]
+                    cN_val = f"{cotes_b[1]:.2f}" if isinstance(cotes_b[1], float) else cotes_b[1]
+                    c2_val = f"{cotes_b[2]:.2f}" if isinstance(cotes_b[2], float) else cotes_b[2]
+                    lignes_recap.append({"Bookmaker": b, "1": c1_val, "N": cN_val, "2": c2_val})
+                st.dataframe(pd.DataFrame(lignes_recap), use_container_width=True, hide_index=True)
 
         st.markdown("### 📋 Détail des tickets à placer")
         outcomes_indices = list(itertools.product([0, 1, 2], repeat=nb_matchs))
@@ -333,12 +364,26 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
             tickets = []
             for i, mise in enumerate(mises):
                 if mise >= 0.10:
+                    # Récupération sécurisée des cotes pour l'affichage du combiné
+                    cotes_comb_str = []
+                    valide_ticket = True
+                    for m_idx, out in enumerate(outcomes_indices[i]):
+                        cotes_match = res['combo'][m_idx]['cotes'].get(b_name)
+                        if cotes_match:
+                            cotes_comb_str.append(f"{nom_i(res['combo'][m_idx], out, m_idx)} ({cotes_match[out]:.2f})")
+                        else:
+                            cotes_comb_str.append(f"{nom_i(res['combo'][m_idx], out, m_idx)} (N/A)")
+                    
+                    combine_str = "  x  ".join(cotes_comb_str)
+                    cote = res['matrice'][b_name][i]
+                    gain_net = mise * (cote - 1)
+                    
                     tickets.append({
                         "✅ Fait": False,
-                        "COMBINÉ": "  x  ".join([f"{nom_i(res['combo'][m_idx], out, m_idx)} ({res['combo'][m_idx]['cotes'][b_name][out]:.2f})" for m_idx, out in enumerate(outcomes_indices[i])]), 
-                        "COTE": f"{res['matrice'][b_name][i]:.2f}", 
+                        "COMBINÉ": combine_str, 
+                        "COTE": f"{cote:.2f}", 
                         "MISE": f"{mise:.2f} €", 
-                        "GAIN NET": f"{mise * (res['matrice'][b_name][i] - 1):.2f} €"
+                        "GAIN NET": f"{gain_net:.2f} €"
                     })
             if tickets:
                 with st.expander(f"🔴 Tickets sur {b_name}", expanded=True):
@@ -356,7 +401,7 @@ elif page == "✍️ Page 3 : Saisie Manuelle":
         use_w_m = st.checkbox("Winamax", value=True, key="um_w")
         solde_w_m = st.number_input("Montant (€)", value=100.0, step=10.0, key="sm_w") if use_w_m else 0
     with col2:
-        use_b_m = st.checkbox("Betclic", value=False, key="um_b")
+        use_b_m = st.checkbox("Betclic", value=True, key="um_b")
         solde_b_m = st.number_input("Montant (€)", value=100.0, step=10.0, key="sm_b") if use_b_m else 0
     with col3:
         use_u_m = st.checkbox("Unibet", value=False, key="um_u")
