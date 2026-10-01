@@ -5,6 +5,7 @@ import pandas as pd
 import datetime
 import numpy as np
 from scipy.optimize import linprog
+import re  # Ajout de re pour le nettoyage des textes
 
 # --- CONFIGURATION API ET JSONBIN ---
 try:
@@ -13,7 +14,7 @@ try:
 except:
     API_KEYS = ["CLE_SECOURS_1"] 
 
-JSONBIN_ID = "6abe7d9cac6210605a09801d"
+JSONBIN_ID = "6abe5d99ffd5d1605342b244"
 JSONBIN_KEY = "$2a$10$WjOt79lOb8qEpwu5tkp5oucKNEuD7ajfjMcQ0h6m6NiWzjaIaxQDi"
 
 REGIONS = "eu"
@@ -43,6 +44,18 @@ BOOKMAKERS = {
 }
 
 # --- FONCTIONS UTILITAIRES ---
+def simplifier_nom(nom):
+    """Nettoie le nom de l'équipe pour permettre la fusion Bet365 + Winamax"""
+    if not nom: return ""
+    nom = nom.lower()
+    nom = nom.replace("é", "e").replace("è", "e").replace("ê", "e").replace("à", "a")
+    mots_parasites = ["fc ", " fc", "stade ", "olympique ", " de ", " sporting", " racing", " united", " city"]
+    for m in mots_parasites:
+        nom = nom.replace(m, "")
+    nom = nom.replace("paris saint germain", "parissg").replace("psg", "parissg")
+    nom = re.sub(r'[^a-z0-9]', '', nom) # Garde uniquement les lettres et chiffres
+    return nom[:7] # On garde les 7 premières lettres (suffisant pour identifier une équipe)
+
 def calculer_taux_conversion_combine(match1, match2, match3):
     somme_inverses = 0
     for c1 in match1["cotes"]:
@@ -93,7 +106,7 @@ def fetch_all_odds():
                 bet365_data = resp_bin.json().get('record', [])
                 for item in bet365_data:
                     try:
-                        parts = item["Match"].split(" - ")
+                        parts = item["Match"].split("-") # Séparation par tiret (format du scraper)
                         if len(parts) == 2:
                             home, away = parts[0].strip(), parts[1].strip()
                             match_api_format = {
@@ -179,17 +192,18 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
                     h2h = next((m for m in data_bookie["markets"] if m["key"] == "h2h"), None)
                     if h2h and len(h2h["outcomes"]) == 3:
                         h, a = match['home_team'], match['away_team']
-                        c1 = next((o["price"] for o in h2h["outcomes"] if o["name"] == h), None)
-                        c2 = next((o["price"] for o in h2h["outcomes"] if o["name"] == a), None)
-                        cN = next((o["price"] for o in h2h["outcomes"] if o["name"] == "Draw"), None)
-                        
-                        if c1 and cN and c2:
+                        try:
+                            c1 = next((o["price"] for o in h2h["outcomes"] if o["name"] == h), h2h["outcomes"][0]["price"])
+                            cN = next((o["price"] for o in h2h["outcomes"] if o["name"] == "Draw"), h2h["outcomes"][1]["price"])
+                            c2 = next((o["price"] for o in h2h["outcomes"] if o["name"] == a), h2h["outcomes"][2]["price"])
+                            
                             cotes = [c1, cN, c2]
                             dt_str = match.get('commence_time', '')
                             try:
                                 dt_str = pd.to_datetime(dt_str).tz_convert('Europe/Paris').strftime('%d/%m/%Y %H:%M') if "Scraping" not in dt_str else dt_str
                             except: pass
                             matchs_bookie.append({"Championnat": CHAMPIONNATS_FR.get(sport, sport), "Date": dt_str, "Home": h, "Away": a, "cotes": cotes, "TRJ": calculer_trj(cotes)})
+                        except: pass
 
         if matchs_bookie:
             st.success(f"✅ {len(matchs_bookie)} matchs analysés.")
@@ -208,12 +222,11 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
         else: st.warning("Aucun match trouvé.")
 
 # ==========================================
-# PAGE 2 : MULTI-BOOKMAKERS (AUTOMATIQUE)
+# PAGE 2 : MULTI-BOOKMAKERS (CORRIGÉE)
 # ==========================================
 elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
     st.title("Conversion de Freebets (Automatique)")
     
-    st.markdown("##### Freebets disponibles")
     col1, col2, col3, col4 = st.columns(4)
     with col1:
         use_winamax = st.checkbox("Winamax", value=True)
@@ -232,16 +245,29 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
     nb_matchs = st.radio("Nombre de matchs à combiner", [2, 3], horizontal=True, format_func=lambda x: f"{x} matchs")
 
     if st.button("Calculer la conversion optimale", type="primary"):
-        if not budgets_actifs: st.error("Sélectionne au moins un bookmaker.")
+        if not budgets_actifs: st.error("Sélectionne au moins un bookmaker avec solde > 0.")
         else:
-            with st.spinner("Optimisation mathématique en cours..."):
-                dict_matchs = {}
+            with st.spinner("Fusion des API et Optimisation mathématique..."):
+                
+                dict_agregation = {}
+                
                 for sport, match in raw_data:
                     dt_str = match.get('commence_time', '')
                     try: dt_str = pd.to_datetime(dt_str).tz_convert('Europe/Paris').strftime('%d/%m %H:%M') if "Scraping" not in dt_str else "N/A"
                     except: dt_str = "N/A"
 
-                    cotes_bookies, h, a = {}, match['home_team'], match['away_team']
+                    # Création d'une clé universelle pour le match (pour fusionner Winamax et Bet365)
+                    h_clean = simplifier_nom(match['home_team'])
+                    a_clean = simplifier_nom(match['away_team'])
+                    match_cle = f"{h_clean}-{a_clean}"
+
+                    if match_cle not in dict_agregation:
+                        dict_agregation[match_cle] = {
+                            "Home": match['home_team'], "Away": match['away_team'], 
+                            "Date": dt_str, "Championnat": CHAMPIONNATS_FR.get(sport, sport), 
+                            "cotes": {}
+                        }
+
                     for b in match.get("bookmakers", []):
                         b_key = b["key"].lower()
                         b_name = "Winamax" if b_key == "winamax_fr" and "Winamax" in budgets_actifs else \
@@ -252,17 +278,25 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                         if b_name:
                             h2h = next((m for m in b["markets"] if m["key"] == "h2h"), None)
                             if h2h and len(h2h["outcomes"]) == 3:
-                                c1 = next((o["price"] for o in h2h["outcomes"] if o["name"] == h), None)
-                                c2 = next((o["price"] for o in h2h["outcomes"] if o["name"] == a), None)
-                                cN = next((o["price"] for o in h2h["outcomes"] if o["name"] == "Draw"), None)
-                                if c1 and c2 and cN: cotes_bookies[b_name] = [c1, cN, c2]
+                                # Extraction sécurisée (gère les différences de noms dans les API)
+                                try:
+                                    c1 = h2h["outcomes"][0]["price"]
+                                    cN = h2h["outcomes"][1]["price"]
+                                    c2 = h2h["outcomes"][2]["price"]
+                                    dict_agregation[match_cle]["cotes"][b_name] = [c1, cN, c2]
+                                except: pass
 
-                    if len(cotes_bookies) == len(budgets_actifs):
-                        dict_matchs[f"{h} - {a}"] = {"Home": h, "Away": a, "Date": dt_str, "Championnat": CHAMPIONNATS_FR.get(sport, sport), "cotes": cotes_bookies, "TRJ_moyen": np.mean([calculer_trj(c) for c in cotes_bookies.values()])}
+                # Filtrage : On garde UNIQUEMENT les matchs qui ont toutes les cotes des bookies sélectionnés
+                matchs_valides = []
+                for data in dict_agregation.values():
+                    if len(data["cotes"]) == len(budgets_actifs):
+                        data["TRJ_moyen"] = np.mean([calculer_trj(c) for c in data["cotes"].values()])
+                        matchs_valides.append(data)
 
-                matchs_valides = sorted(dict_matchs.values(), key=lambda x: x["TRJ_moyen"], reverse=True)
+                matchs_valides = sorted(matchs_valides, key=lambda x: x["TRJ_moyen"], reverse=True)
+                
                 if len(matchs_valides) < nb_matchs: 
-                    st.error("Pas assez de matchs disponibles sur tous les bookmakers sélectionnés simultanément.")
+                    st.error("Pas assez de matchs disponibles sur TOUS les bookmakers sélectionnés simultanément. Vérifie qu'il y a bien des matchs communs en cours.")
                 else:
                     meilleur_profit, meilleure_allocation, meilleur_combo, meilleure_matrice = 0, {}, None, {}
                     for combo in itertools.combinations(matchs_valides[:12], nb_matchs):
@@ -277,6 +311,7 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                         'budgets': budgets_actifs, 'total_utilise': sum(budgets_actifs.values())
                     }
 
+    # AFFICHAGE
     if 'resultats_optimisation' in st.session_state:
         res = st.session_state['resultats_optimisation']
         st.markdown("---")
@@ -313,13 +348,12 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                     st.data_editor(pd.DataFrame(tickets), column_config={"✅ Fait": st.column_config.CheckboxColumn("✅ Fait", default=False)}, disabled=["COMBINÉ", "COTE", "MISE", "GAIN NET"], hide_index=True, use_container_width=True, key=f"ed_{b_name}")
 
 # ==========================================
-# PAGE 3 : SAISIE MANUELLE (NOUVEAU)
+# PAGE 3 : SAISIE MANUELLE
 # ==========================================
 elif page == "✍️ Page 3 : Saisie Manuelle":
     st.title("Conversion de Freebets (Saisie Manuelle)")
     st.info("💡 Idéal pour les matchs introuvables sur l'API (ex: Unibet), les boosts de cotes, ou quand vous êtes sur votre téléphone loin de votre PC.")
     
-    st.markdown("##### 1. Freebets disponibles")
     col1, col2, col3, col4 = st.columns(4)
     with col1:
         use_w_m = st.checkbox("Winamax", value=True, key="um_w")
@@ -336,49 +370,38 @@ elif page == "✍️ Page 3 : Saisie Manuelle":
 
     budgets_manuels = {k: v for k, v in zip(["Winamax", "Betclic", "Unibet", "Bet365"], [solde_w_m, solde_b_m, solde_u_m, solde_b3_m]) if v > 0}
     nb_matchs_manuels = st.radio("Nombre de matchs à saisir", [2, 3], horizontal=True, format_func=lambda x: f"{x} matchs")
-
-    st.markdown("##### 2. Saisie des cotes")
     
-    if len(budgets_manuels) == 0:
-        st.warning("Veuillez sélectionner au moins un bookmaker.")
+    if len(budgets_manuels) == 0: st.warning("Veuillez sélectionner au moins un bookmaker.")
     else:
         matchs_saisis = []
         for i in range(nb_matchs_manuels):
             with st.expander(f"{COULEURS_MATCHS[i]} Configurer le Match {i+1}", expanded=True):
                 c_eq1, c_eq2 = st.columns(2)
-                home = c_eq1.text_input("Équipe 1 (Domicile)", f"Équipe A", key=f"h_m_{i}")
-                away = c_eq2.text_input("Équipe 2 (Extérieur)", f"Équipe B", key=f"a_m_{i}")
+                home = c_eq1.text_input("Équipe 1", f"Équipe A", key=f"h_m_{i}")
+                away = c_eq2.text_input("Équipe 2", f"Équipe B", key=f"a_m_{i}")
                 
                 cotes_bookies_m = {}
                 st.markdown("---")
                 for b_name in budgets_manuels.keys():
                     st.markdown(f"**Cotes sur {b_name}**")
                     c1, c2, c3 = st.columns(3)
-                    # format="%.2f" facilite grandement la saisie sur mobile
                     v1 = c1.number_input("Victoire 1", value=2.00, min_value=1.01, step=0.01, format="%.2f", key=f"c1_{b_name}_{i}")
                     vN = c2.number_input("Nul", value=3.00, min_value=1.01, step=0.01, format="%.2f", key=f"cN_{b_name}_{i}")
                     v2 = c3.number_input("Victoire 2", value=3.00, min_value=1.01, step=0.01, format="%.2f", key=f"c2_{b_name}_{i}")
                     cotes_bookies_m[b_name] = [v1, vN, v2]
                 
-                matchs_saisis.append({
-                    "Home": home, "Away": away, "Date": "Saisie Manuelle", 
-                    "Championnat": "Manuel", "cotes": cotes_bookies_m
-                })
+                matchs_saisis.append({"Home": home, "Away": away, "Date": "Manuel", "Championnat": "Manuel", "cotes": cotes_bookies_m})
 
         if st.button("Calculer la conversion", type="primary"):
             with st.spinner("Optimisation en cours..."):
                 combo_manuel = matchs_saisis
                 odds_matrix_m = {b: [np.prod([combo_manuel[m_idx]["cotes"][b][out] for m_idx, out in enumerate(outcomes)]) for outcomes in itertools.product([0, 1, 2], repeat=nb_matchs_manuels)] for b in budgets_manuels.keys()}
-                
                 profit_m, allocations_m = optimize_allocation(odds_matrix_m, budgets_manuels)
-                
                 st.session_state['resultats_optimisation_p3'] = {
-                    'profit': profit_m, 'allocations': allocations_m,
-                    'combo': combo_manuel, 'matrice': odds_matrix_m,
-                    'budgets': budgets_manuels, 'total_utilise': sum(budgets_manuels.values())
+                    'profit': profit_m, 'allocations': allocations_m, 'combo': combo_manuel, 
+                    'matrice': odds_matrix_m, 'budgets': budgets_manuels, 'total_utilise': sum(budgets_manuels.values())
                 }
 
-    # --- AFFICHAGE DES RÉSULTATS (PERSISTANT) PAGE 3 ---
     if 'resultats_optimisation_p3' in st.session_state:
         res_m = st.session_state['resultats_optimisation_p3']
         st.markdown("---")
@@ -388,7 +411,6 @@ elif page == "✍️ Page 3 : Saisie Manuelle":
         c3.metric("Tickets", sum(1 for allocs in res_m['allocations'].values() for mise in allocs if mise >= 0.10))
         c4.metric("Dépense", f"{res_m['total_utilise']:.2f} €")
 
-        st.markdown("### 📋 Détail des tickets à placer")
         outcomes_indices_m = list(itertools.product([0, 1, 2], repeat=nb_matchs_manuels))
         nom_i_m = lambda m, i, idx: f"{COULEURS_MATCHS[idx]} {m['Home'] if i == 0 else 'Nul' if i == 1 else m['Away']}"
 
@@ -399,9 +421,7 @@ elif page == "✍️ Page 3 : Saisie Manuelle":
                     tickets_m.append({
                         "✅ Fait": False,
                         "COMBINÉ": "  x  ".join([f"{nom_i_m(res_m['combo'][m_idx], out, m_idx)} ({res_m['combo'][m_idx]['cotes'][b_name][out]:.2f})" for m_idx, out in enumerate(outcomes_indices_m[i])]), 
-                        "COTE": f"{res_m['matrice'][b_name][i]:.2f}", 
-                        "MISE": f"{mise:.2f} €", 
-                        "GAIN NET": f"{mise * (res_m['matrice'][b_name][i] - 1):.2f} €"
+                        "COTE": f"{res_m['matrice'][b_name][i]:.2f}", "MISE": f"{mise:.2f} €", "GAIN NET": f"{mise * (res_m['matrice'][b_name][i] - 1):.2f} €"
                     })
             if tickets_m:
                 with st.expander(f"🔴 Tickets sur {b_name}", expanded=True):
