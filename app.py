@@ -224,7 +224,6 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
     budgets_actifs = {k: v for k, v in zip(["Winamax", "Betclic", "Unibet", "Bet365"], [solde_winamax, solde_betclic, solde_unibet, solde_bet365]) if v > 0}
     nb_matchs = st.radio("Nombre de matchs à combiner", [2, 3], horizontal=True, format_func=lambda x: f"{x} matchs")
 
-    # BOUTON DE CALCUL
     if st.button("Calculer la conversion optimale", type="primary"):
         if not budgets_actifs: st.error("Sélectionne au moins un bookmaker.")
         else:
@@ -265,7 +264,6 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                         if profit > meilleur_profit: 
                             meilleur_profit, meilleure_allocation, meilleur_combo, meilleure_matrice = profit, allocations, combo, odds_matrix
 
-                    # SAUVEGARDE EN MÉMOIRE POUR NE PAS PERDRE L'AFFICHAGE EN COCHANT LES CASES
                     st.session_state['resultats_optimisation'] = {
                         'profit': meilleur_profit,
                         'allocations': meilleure_allocation,
@@ -288,27 +286,38 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
         c3.metric("Tickets", nb_tickets)
         c4.metric("Dépense", f"{res['total_utilise']:.2f} €")
 
-        st.markdown("### 📊 Récapitulatif des cotes")
+        st.markdown("### 📊 Récapitulatif des cotes (Légende)")
         cols = st.columns(nb_matchs)
+        
+        # Liste des couleurs attribuées à chaque match
+        COULEURS_MATCHS = ["🔵", "🟢", "🟠"]
+        
         for i, match in enumerate(res['combo']):
             with cols[i]:
-                st.markdown(f"**{match['Home']} - {match['Away']}**")
+                # On ajoute la pastille de couleur devant le nom du match dans le récapitulatif
+                st.markdown(f"**{COULEURS_MATCHS[i]} Match {i+1}**\n\n**{match['Home']} - {match['Away']}**")
                 st.dataframe(pd.DataFrame([{"Bookmaker": b, "1": f"{match['cotes'][b][0]:.2f}", "N": f"{match['cotes'][b][1]:.2f}", "2": f"{match['cotes'][b][2]:.2f}"} for b in res['budgets'].keys()]), use_container_width=True, hide_index=True)
 
         st.markdown("### 📋 Détail des tickets à placer")
         outcomes_indices = list(itertools.product([0, 1, 2], repeat=nb_matchs))
-        nom_i = lambda m, i: m["Home"] if i == 0 else "Nul" if i == 1 else m["Away"]
+        
+        # Fonction pour créer le nom de l'issue avec la pastille de couleur du match correspondant
+        def nom_issue_couleur(match, issue_idx, match_idx):
+            couleur = COULEURS_MATCHS[match_idx]
+            resultat_texte = match["Home"] if issue_idx == 0 else "Nul" if issue_idx == 1 else match["Away"]
+            return f"{couleur} {resultat_texte}"
 
         for b_name, mises in res['allocations'].items():
             tickets = []
             for i, mise in enumerate(mises):
                 if mise >= 0.10:
-                    combine = " x ".join([f"{nom_i(res['combo'][m_idx], out)} ({res['combo'][m_idx]['cotes'][b_name][out]:.2f})" for m_idx, out in enumerate(outcomes_indices[i])])
+                    # On construit le combiné avec les pastilles de couleur
+                    combine = "  x  ".join([f"{nom_issue_couleur(res['combo'][m_idx], out, m_idx)} ({res['combo'][m_idx]['cotes'][b_name][out]:.2f})" for m_idx, out in enumerate(outcomes_indices[i])])
                     cote = res['matrice'][b_name][i]
                     gain_net = mise * (cote - 1)
                     
                     tickets.append({
-                        "✅ Fait": False, # La case à cocher par défaut
+                        "✅ Fait": False,
                         "COMBINÉ": combine, 
                         "COTE": f"{cote:.2f}", 
                         "MISE": f"{mise:.2f} €", 
@@ -319,7 +328,6 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                 with st.expander(f"🔴 Tickets sur {b_name}", expanded=True):
                     df_tickets = pd.DataFrame(tickets)
                     
-                    # Remplacement de st.dataframe par st.data_editor pour rendre la case cliquable !
                     st.data_editor(
                         df_tickets,
                         column_config={
@@ -329,7 +337,7 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                                 default=False,
                             )
                         },
-                        disabled=["COMBINÉ", "COTE", "MISE", "GAIN NET"], # On bloque la modif des vraies données
+                        disabled=["COMBINÉ", "COTE", "MISE", "GAIN NET"],
                         hide_index=True,
                         use_container_width=True,
                         key=f"editor_{b_name}"
