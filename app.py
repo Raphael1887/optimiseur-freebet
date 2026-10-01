@@ -143,16 +143,23 @@ def optimize_allocation(odds_matrix, budgets):
 # --- INTERFACE UTILISATEUR ---
 st.set_page_config(page_title="Optimiseur Freebets", page_icon="⚽", layout="wide")
 st.sidebar.title("Navigation")
-page = st.sidebar.radio("Choisis ton module :", ["🔍 Page 1 : Mono-Bookmaker", "🧠 Page 2 : Répartition Multi-Bookmakers"])
+page = st.sidebar.radio("Choisis ton module :", [
+    "🔍 Page 1 : Mono-Bookmaker", 
+    "🧠 Page 2 : Répartition Multi-Bookmakers",
+    "✍️ Page 3 : Saisie Manuelle"
+])
 
 st.sidebar.markdown("---")
 if st.sidebar.button("🔄 Rafraîchir toutes les cotes API"):
     fetch_all_odds.clear()
     if 'resultats_optimisation' in st.session_state:
         del st.session_state['resultats_optimisation']
+    if 'resultats_optimisation_p3' in st.session_state:
+        del st.session_state['resultats_optimisation_p3']
     st.sidebar.success("Cache vidé !")
 
 raw_data, api_error = fetch_all_odds()
+COULEURS_MATCHS = ["🔵", "🟢", "🟠"]
 
 # ==========================================
 # PAGE 1 : MONO-BOOKMAKER
@@ -201,10 +208,10 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
         else: st.warning("Aucun match trouvé.")
 
 # ==========================================
-# PAGE 2 : MULTI-BOOKMAKERS
+# PAGE 2 : MULTI-BOOKMAKERS (AUTOMATIQUE)
 # ==========================================
 elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
-    st.title("Conversion de Freebets (Cross-Bookmakers)")
+    st.title("Conversion de Freebets (Automatique)")
     
     st.markdown("##### Freebets disponibles")
     col1, col2, col3, col4 = st.columns(4)
@@ -265,80 +272,137 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                             meilleur_profit, meilleure_allocation, meilleur_combo, meilleure_matrice = profit, allocations, combo, odds_matrix
 
                     st.session_state['resultats_optimisation'] = {
-                        'profit': meilleur_profit,
-                        'allocations': meilleure_allocation,
-                        'combo': meilleur_combo,
-                        'matrice': meilleure_matrice,
-                        'budgets': budgets_actifs,
-                        'total_utilise': sum(budgets_actifs.values())
+                        'profit': meilleur_profit, 'allocations': meilleure_allocation,
+                        'combo': meilleur_combo, 'matrice': meilleure_matrice,
+                        'budgets': budgets_actifs, 'total_utilise': sum(budgets_actifs.values())
                     }
 
-    # --- AFFICHAGE DES RÉSULTATS (PERSISTANT) ---
     if 'resultats_optimisation' in st.session_state:
         res = st.session_state['resultats_optimisation']
-        
         st.markdown("---")
         c1, c2, c3, c4 = st.columns(4)
         c1.success(f"**{res['profit']:.2f} €**\n\nCash net")
         c2.info(f"**{(res['profit'] / res['total_utilise']) * 100:.2f} %**\n\nConversion")
-        
-        nb_tickets = sum(1 for allocs in res['allocations'].values() for mise in allocs if mise >= 0.10)
-        c3.metric("Tickets", nb_tickets)
+        c3.metric("Tickets", sum(1 for allocs in res['allocations'].values() for mise in allocs if mise >= 0.10))
         c4.metric("Dépense", f"{res['total_utilise']:.2f} €")
 
-        st.markdown("### 📊 Récapitulatif des cotes (Légende)")
+        st.markdown("### 📊 Récapitulatif des cotes")
         cols = st.columns(nb_matchs)
-        
-        # Liste des couleurs attribuées à chaque match
-        COULEURS_MATCHS = ["🔵", "🟢", "🟠"]
-        
         for i, match in enumerate(res['combo']):
             with cols[i]:
-                # On ajoute la pastille de couleur devant le nom du match dans le récapitulatif
                 st.markdown(f"**{COULEURS_MATCHS[i]} Match {i+1}**\n\n**{match['Home']} - {match['Away']}**")
                 st.dataframe(pd.DataFrame([{"Bookmaker": b, "1": f"{match['cotes'][b][0]:.2f}", "N": f"{match['cotes'][b][1]:.2f}", "2": f"{match['cotes'][b][2]:.2f}"} for b in res['budgets'].keys()]), use_container_width=True, hide_index=True)
 
         st.markdown("### 📋 Détail des tickets à placer")
         outcomes_indices = list(itertools.product([0, 1, 2], repeat=nb_matchs))
-        
-        # Fonction pour créer le nom de l'issue avec la pastille de couleur du match correspondant
-        def nom_issue_couleur(match, issue_idx, match_idx):
-            couleur = COULEURS_MATCHS[match_idx]
-            resultat_texte = match["Home"] if issue_idx == 0 else "Nul" if issue_idx == 1 else match["Away"]
-            return f"{couleur} {resultat_texte}"
+        nom_i = lambda m, i, idx: f"{COULEURS_MATCHS[idx]} {m['Home'] if i == 0 else 'Nul' if i == 1 else m['Away']}"
 
         for b_name, mises in res['allocations'].items():
             tickets = []
             for i, mise in enumerate(mises):
                 if mise >= 0.10:
-                    # On construit le combiné avec les pastilles de couleur
-                    combine = "  x  ".join([f"{nom_issue_couleur(res['combo'][m_idx], out, m_idx)} ({res['combo'][m_idx]['cotes'][b_name][out]:.2f})" for m_idx, out in enumerate(outcomes_indices[i])])
-                    cote = res['matrice'][b_name][i]
-                    gain_net = mise * (cote - 1)
-                    
                     tickets.append({
                         "✅ Fait": False,
-                        "COMBINÉ": combine, 
-                        "COTE": f"{cote:.2f}", 
+                        "COMBINÉ": "  x  ".join([f"{nom_i(res['combo'][m_idx], out, m_idx)} ({res['combo'][m_idx]['cotes'][b_name][out]:.2f})" for m_idx, out in enumerate(outcomes_indices[i])]), 
+                        "COTE": f"{res['matrice'][b_name][i]:.2f}", 
                         "MISE": f"{mise:.2f} €", 
-                        "GAIN NET": f"{gain_net:.2f} €"
+                        "GAIN NET": f"{mise * (res['matrice'][b_name][i] - 1):.2f} €"
                     })
-                    
             if tickets:
                 with st.expander(f"🔴 Tickets sur {b_name}", expanded=True):
-                    df_tickets = pd.DataFrame(tickets)
-                    
-                    st.data_editor(
-                        df_tickets,
-                        column_config={
-                            "✅ Fait": st.column_config.CheckboxColumn(
-                                "✅ Fait",
-                                help="Cochez une fois le ticket placé sur le bookmaker",
-                                default=False,
-                            )
-                        },
-                        disabled=["COMBINÉ", "COTE", "MISE", "GAIN NET"],
-                        hide_index=True,
-                        use_container_width=True,
-                        key=f"editor_{b_name}"
-                    )
+                    st.data_editor(pd.DataFrame(tickets), column_config={"✅ Fait": st.column_config.CheckboxColumn("✅ Fait", default=False)}, disabled=["COMBINÉ", "COTE", "MISE", "GAIN NET"], hide_index=True, use_container_width=True, key=f"ed_{b_name}")
+
+# ==========================================
+# PAGE 3 : SAISIE MANUELLE (NOUVEAU)
+# ==========================================
+elif page == "✍️ Page 3 : Saisie Manuelle":
+    st.title("Conversion de Freebets (Saisie Manuelle)")
+    st.info("💡 Idéal pour les matchs introuvables sur l'API (ex: Unibet), les boosts de cotes, ou quand vous êtes sur votre téléphone loin de votre PC.")
+    
+    st.markdown("##### 1. Freebets disponibles")
+    col1, col2, col3, col4 = st.columns(4)
+    with col1:
+        use_w_m = st.checkbox("Winamax", value=True, key="um_w")
+        solde_w_m = st.number_input("Montant (€)", value=100.0, step=10.0, key="sm_w") if use_w_m else 0
+    with col2:
+        use_b_m = st.checkbox("Betclic", value=False, key="um_b")
+        solde_b_m = st.number_input("Montant (€)", value=100.0, step=10.0, key="sm_b") if use_b_m else 0
+    with col3:
+        use_u_m = st.checkbox("Unibet", value=True, key="um_u")
+        solde_u_m = st.number_input("Montant (€)", value=100.0, step=10.0, key="sm_u") if use_u_m else 0
+    with col4:
+        use_b3_m = st.checkbox("Bet365", value=False, key="um_b3")
+        solde_b3_m = st.number_input("Montant (€)", value=100.0, step=10.0, key="sm_b3") if use_b3_m else 0
+
+    budgets_manuels = {k: v for k, v in zip(["Winamax", "Betclic", "Unibet", "Bet365"], [solde_w_m, solde_b_m, solde_u_m, solde_b3_m]) if v > 0}
+    nb_matchs_manuels = st.radio("Nombre de matchs à saisir", [2, 3], horizontal=True, format_func=lambda x: f"{x} matchs")
+
+    st.markdown("##### 2. Saisie des cotes")
+    
+    if len(budgets_manuels) == 0:
+        st.warning("Veuillez sélectionner au moins un bookmaker.")
+    else:
+        matchs_saisis = []
+        for i in range(nb_matchs_manuels):
+            with st.expander(f"{COULEURS_MATCHS[i]} Configurer le Match {i+1}", expanded=True):
+                c_eq1, c_eq2 = st.columns(2)
+                home = c_eq1.text_input("Équipe 1 (Domicile)", f"Équipe A", key=f"h_m_{i}")
+                away = c_eq2.text_input("Équipe 2 (Extérieur)", f"Équipe B", key=f"a_m_{i}")
+                
+                cotes_bookies_m = {}
+                st.markdown("---")
+                for b_name in budgets_manuels.keys():
+                    st.markdown(f"**Cotes sur {b_name}**")
+                    c1, c2, c3 = st.columns(3)
+                    # format="%.2f" facilite grandement la saisie sur mobile
+                    v1 = c1.number_input("Victoire 1", value=2.00, min_value=1.01, step=0.01, format="%.2f", key=f"c1_{b_name}_{i}")
+                    vN = c2.number_input("Nul", value=3.00, min_value=1.01, step=0.01, format="%.2f", key=f"cN_{b_name}_{i}")
+                    v2 = c3.number_input("Victoire 2", value=3.00, min_value=1.01, step=0.01, format="%.2f", key=f"c2_{b_name}_{i}")
+                    cotes_bookies_m[b_name] = [v1, vN, v2]
+                
+                matchs_saisis.append({
+                    "Home": home, "Away": away, "Date": "Saisie Manuelle", 
+                    "Championnat": "Manuel", "cotes": cotes_bookies_m
+                })
+
+        if st.button("Calculer la conversion", type="primary"):
+            with st.spinner("Optimisation en cours..."):
+                combo_manuel = matchs_saisis
+                odds_matrix_m = {b: [np.prod([combo_manuel[m_idx]["cotes"][b][out] for m_idx, out in enumerate(outcomes)]) for outcomes in itertools.product([0, 1, 2], repeat=nb_matchs_manuels)] for b in budgets_manuels.keys()}
+                
+                profit_m, allocations_m = optimize_allocation(odds_matrix_m, budgets_manuels)
+                
+                st.session_state['resultats_optimisation_p3'] = {
+                    'profit': profit_m, 'allocations': allocations_m,
+                    'combo': combo_manuel, 'matrice': odds_matrix_m,
+                    'budgets': budgets_manuels, 'total_utilise': sum(budgets_manuels.values())
+                }
+
+    # --- AFFICHAGE DES RÉSULTATS (PERSISTANT) PAGE 3 ---
+    if 'resultats_optimisation_p3' in st.session_state:
+        res_m = st.session_state['resultats_optimisation_p3']
+        st.markdown("---")
+        c1, c2, c3, c4 = st.columns(4)
+        c1.success(f"**{res_m['profit']:.2f} €**\n\nCash net")
+        c2.info(f"**{(res_m['profit'] / res_m['total_utilise']) * 100:.2f} %**\n\nConversion")
+        c3.metric("Tickets", sum(1 for allocs in res_m['allocations'].values() for mise in allocs if mise >= 0.10))
+        c4.metric("Dépense", f"{res_m['total_utilise']:.2f} €")
+
+        st.markdown("### 📋 Détail des tickets à placer")
+        outcomes_indices_m = list(itertools.product([0, 1, 2], repeat=nb_matchs_manuels))
+        nom_i_m = lambda m, i, idx: f"{COULEURS_MATCHS[idx]} {m['Home'] if i == 0 else 'Nul' if i == 1 else m['Away']}"
+
+        for b_name, mises in res_m['allocations'].items():
+            tickets_m = []
+            for i, mise in enumerate(mises):
+                if mise >= 0.10:
+                    tickets_m.append({
+                        "✅ Fait": False,
+                        "COMBINÉ": "  x  ".join([f"{nom_i_m(res_m['combo'][m_idx], out, m_idx)} ({res_m['combo'][m_idx]['cotes'][b_name][out]:.2f})" for m_idx, out in enumerate(outcomes_indices_m[i])]), 
+                        "COTE": f"{res_m['matrice'][b_name][i]:.2f}", 
+                        "MISE": f"{mise:.2f} €", 
+                        "GAIN NET": f"{mise * (res_m['matrice'][b_name][i] - 1):.2f} €"
+                    })
+            if tickets_m:
+                with st.expander(f"🔴 Tickets sur {b_name}", expanded=True):
+                    st.data_editor(pd.DataFrame(tickets_m), column_config={"✅ Fait": st.column_config.CheckboxColumn("✅ Fait", default=False)}, disabled=["COMBINÉ", "COTE", "MISE", "GAIN NET"], hide_index=True, use_container_width=True, key=f"ed_m_{b_name}")
