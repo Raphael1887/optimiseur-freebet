@@ -137,10 +137,7 @@ page = st.sidebar.radio("Choisis ton module :", [
 ])
 
 st.sidebar.markdown("---")
-st.sidebar.markdown("### 🎯 Filtres Globaux")
-filtre_nations = st.sidebar.checkbox("🌍 Afficher UNIQUEMENT la Ligue des Nations", value=False)
-filtre_weekend = st.sidebar.checkbox("📅 UNIQUEMENT matchs du Week-end", value=False)
-
+# Le bouton de rafraîchissement est conservé seul
 if st.sidebar.button(f"🔄 Rafraîchir toutes les cotes API"):
     fetch_all_odds.clear()
     st.sidebar.success("Cache vidé !")
@@ -155,7 +152,6 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
     st.title("⚽ Optimiseur de Freebets (Simple)")
     
     nom_bookmaker = st.selectbox("Choisis ton bookmaker :", list(BOOKMAKERS.keys()) + ["Betclic (FR)", "Winamax (FR)", "Unibet (FR)"])
-    # Ajustement pour la rétrocompatibilité des noms
     bookmaker_key = "winamax" if "winamax" in nom_bookmaker.lower() else "unibet" if "unibet" in nom_bookmaker.lower() else "betclic"
 
     if st.button(f"🔍 Chercher les meilleurs matchs sur {nom_bookmaker}"):
@@ -165,8 +161,6 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
             if api_error: st.error(api_error)
             
             for sport, match in raw_data:
-                if filtre_nations and sport != "soccer_uefa_nations_league": continue
-                    
                 data_bookie = next((b for b in match.get("bookmakers", []) if bookmaker_key in b["key"].lower()), None)
                 if data_bookie:
                     h2h = next((m for m in data_bookie["markets"] if m["key"] == "h2h"), None)
@@ -176,15 +170,8 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
                             dt = pd.to_datetime(heure_match_brute)
                             dt_paris = dt.tz_convert('Europe/Paris')
                             date_formattee = dt_paris.strftime('%d/%m/%Y %H:%M')
-                            if filtre_weekend:
-                                aujourd_hui = datetime.datetime.now(datetime.timezone.utc)
-                                jours_avant_vendredi = (4 - aujourd_hui.weekday()) % 7
-                                debut_weekend = aujourd_hui.replace(hour=0, minute=0, second=0, microsecond=0) if aujourd_hui.weekday() >= 4 else (aujourd_hui + datetime.timedelta(days=jours_avant_vendredi)).replace(hour=0, minute=0, second=0, microsecond=0)
-                                fin_weekend = debut_weekend + datetime.timedelta(days=2, hours=23, minutes=59)
-                                if not (debut_weekend <= dt <= fin_weekend): continue 
                         except:
                             date_formattee = heure_match_brute
-                            if filtre_weekend: continue 
                         
                         home_team, away_team = match['home_team'], match['away_team']
                         cote_1 = next((o["price"] for o in h2h["outcomes"] if o["name"] == home_team), None)
@@ -227,7 +214,6 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
 elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
     st.title("Conversion de Freebets (Cross-Bookmakers)")
     
-    # --- UI : Saisie des soldes de Freebets ---
     st.markdown("##### Freebets disponibles")
     col1, col2, col3 = st.columns(3)
     
@@ -255,20 +241,13 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
         else:
             with st.spinner("Construction des matrices mathématiques et optimisation..."):
                 
-                # 1. Préparation des données (on regroupe les cotes de tous les bookies par match)
                 dict_matchs = {}
                 for sport, match in raw_data:
-                    if filtre_nations and sport != "soccer_uefa_nations_league": continue
-                    
                     try:
                         dt = pd.to_datetime(match.get('commence_time', ''))
-                        if filtre_weekend:
-                            aujourd_hui = datetime.datetime.now(datetime.timezone.utc)
-                            jours_avant_vendredi = (4 - aujourd_hui.weekday()) % 7
-                            debut_weekend = aujourd_hui.replace(hour=0, minute=0, second=0, microsecond=0) if aujourd_hui.weekday() >= 4 else (aujourd_hui + datetime.timedelta(days=jours_avant_vendredi)).replace(hour=0, minute=0, second=0, microsecond=0)
-                            fin_weekend = debut_weekend + datetime.timedelta(days=2, hours=23, minutes=59)
-                            if not (debut_weekend <= dt <= fin_weekend): continue 
-                    except: pass
+                        date_formattee = dt.tz_convert('Europe/Paris').strftime('%d/%m %H:%M')
+                    except:
+                        date_formattee = "N/A"
 
                     match_id = f"{match['home_team']} - {match['away_team']}"
                     cotes_bookies = {}
@@ -288,23 +267,20 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                                 cN = next((o["price"] for o in h2h["outcomes"] if o["name"] == "Draw"), None)
                                 if c1 and c2 and cN: cotes_bookies[bookie_name] = [c1, cN, c2]
 
-                    # Ne garder le match QUE s'il est dispo sur TOUS les bookmakers sélectionnés
                     if len(cotes_bookies) == len(budgets_actifs):
-                        # Calcul TRJ moyen pour trier les meilleurs matchs
                         trj_moyen = np.mean([calculer_trj(cotes_bookies[b]) for b in cotes_bookies])
                         dict_matchs[match_id] = {
                             "Home": match['home_team'], "Away": match['away_team'],
-                            "Date": dt.strftime('%d/%m %H:%M') if type(dt) != str else "N/A",
+                            "Date": date_formattee,
                             "cotes": cotes_bookies, "TRJ_moyen": trj_moyen
                         }
 
-                # 2. Tri et Sélection des meilleurs matchs
                 matchs_valides = sorted(list(dict_matchs.values()), key=lambda x: x["TRJ_moyen"], reverse=True)
                 
                 if len(matchs_valides) < nb_matchs:
                     st.error(f"Pas assez de matchs disponibles simultanément sur les bookmakers choisis.")
                 else:
-                    top_matchs = matchs_valides[:12] # On prend le Top 12 pour que l'algorithme aille vite
+                    top_matchs = matchs_valides[:12]
                     combos = list(itertools.combinations(top_matchs, nb_matchs))
                     
                     meilleur_profit = 0
@@ -312,7 +288,6 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                     meilleur_combo = None
                     meilleure_matrice = {}
 
-                    # 3. L'algorithme d'optimisation
                     for combo in combos:
                         outcomes_indices = list(itertools.product([0, 1, 2], repeat=nb_matchs))
                         odds_matrix = {}
@@ -334,7 +309,6 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                             meilleur_combo = combo
                             meilleure_matrice = odds_matrix
 
-                    # 4. Affichage des résultats
                     total_utilise = sum(budgets_actifs.values())
                     taux_conversion = (meilleur_profit / total_utilise) * 100
                     
@@ -362,7 +336,7 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                         mises = meilleure_allocation[b_name]
                         lignes_tickets = []
                         for i, mise in enumerate(mises):
-                            if mise >= 0.10: # On n'affiche que les tickets avec une mise > 10 centimes
+                            if mise >= 0.10:
                                 issues_ticket = " x ".join([f"{nom_issue(meilleur_combo[m_idx], out)} ({meilleur_combo[m_idx]['cotes'][b_name][out]:.2f})" for m_idx, out in enumerate(outcomes_indices[i])])
                                 gain = mise * (meilleure_matrice[b_name][i] - 1)
                                 lignes_tickets.append({
