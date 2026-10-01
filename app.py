@@ -60,16 +60,14 @@ def calculer_trj(cotes):
     return (1 / marge_raw) * 100
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def fetch_all_odds(sport_cible=None):
+def fetch_all_odds():
     tous_les_matchs = []
     api_error = None
     cle_index = 0
     
-    sports_a_chercher = [sport_cible] if sport_cible else CHAMPIONNATS
-
     with httpx.Client(timeout=15.0) as client:
-        # 1. Extraction The-Odds-API
-        for sport in sports_a_chercher:
+        # 1. Extraction The-Odds-API (Tous les championnats)
+        for sport in CHAMPIONNATS:
             if api_error and "Toutes les clés" in api_error: break
             succes = False
             while not succes and cle_index < len(API_KEYS):
@@ -88,7 +86,7 @@ def fetch_all_odds(sport_cible=None):
                 else:
                     succes = True 
 
-        # 2. Extraction JSONBin (Bet365 Local)
+        # 2. Extraction JSONBin (Bet365 Local - Global)
         try:
             url_bin = f"https://api.jsonbin.io/v3/b/{JSONBIN_ID}/latest"
             resp_bin = client.get(url_bin, headers={"X-Master-Key": JSONBIN_KEY})
@@ -111,9 +109,8 @@ def fetch_all_odds(sport_cible=None):
                                     ]}]
                                 }]
                             }
-                            # On injecte dans le sport cible (par défaut Premier League ou UEFA)
-                            sport_tag = sport_cible if sport_cible else "soccer_epl"
-                            tous_les_matchs.append((sport_tag, match_api_format))
+                            # On injecte dans un sport universel
+                            tous_les_matchs.append(("soccer_global_local", match_api_format))
                     except: pass
         except: pass
 
@@ -155,15 +152,13 @@ page = st.sidebar.radio("Choisis ton module :", [
 ])
 
 st.sidebar.markdown("---")
-sport_selectionne = st.sidebar.selectbox("Filtrer par Championnat (API) :", list(CHAMPIONNATS_FR.keys()), format_func=lambda x: CHAMPIONNATS_FR[x])
-
 if st.sidebar.button("🔄 Rafraîchir toutes les cotes API"):
     fetch_all_odds.clear()
     if 'resultats_optimisation' in st.session_state: del st.session_state['resultats_optimisation']
     if 'resultats_optimisation_p3' in st.session_state: del st.session_state['resultats_optimisation_p3']
     st.sidebar.success("Cache vidé !")
 
-raw_data, api_error = fetch_all_odds(sport_selectionne)
+raw_data, api_error = fetch_all_odds()
 COULEURS_MATCHS = ["🔵", "🟢", "🟠"]
 
 # ==========================================
@@ -192,7 +187,7 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
                             dt_str = match.get('commence_time', '')
                             try: dt_str = pd.to_datetime(dt_str).tz_convert('Europe/Paris').strftime('%d/%m/%Y %H:%M') if "Scraping" not in dt_str else dt_str
                             except: pass
-                            matchs_bookie.append({"Championnat": CHAMPIONNATS_FR.get(sport, sport), "Date": dt_str, "Home": h, "Away": a, "cotes": cotes, "TRJ": calculer_trj(cotes)})
+                            matchs_bookie.append({"Championnat": CHAMPIONNATS_FR.get(sport, "Global / Local"), "Date": dt_str, "Home": h, "Away": a, "cotes": cotes, "TRJ": calculer_trj(cotes)})
                         except: pass
 
         if matchs_bookie:
@@ -211,10 +206,10 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
         else: st.warning("Aucun match trouvé.")
 
 # ==========================================
-# PAGE 2 : MULTI-BOOKMAKERS (AVEC FILTRE DE CHAMPIONNAT)
+# PAGE 2 : MULTI-BOOKMAKERS (GLOBAL & MULTI-CHAMPIONNAT)
 # ==========================================
 elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
-    st.title("Conversion de Freebets (Automatique & Fuzzy Matching)")
+    st.title("Conversion de Freebets (Global & Fuzzy Matching)")
     
     col1, col2, col3, col4 = st.columns(4)
     with col1:
@@ -227,16 +222,16 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
         use_unibet = st.checkbox("Unibet", value=False)
         solde_unibet = st.number_input("Montant (€)", value=100.0, step=10.0, key="us") if use_unibet else 0
     with col4:
-        use_bet365 = st.checkbox("Bet365 (Local)", value=True)
-        solde_bet365 = st.number_input("Montant (€)", value=100.0, step=10.0, key="b3s") if use_bet365 else 0
+        use_b365 = st.checkbox("Bet365 (Local)", value=True)
+        solde_b365 = st.number_input("Montant (€)", value=100.0, step=10.0, key="b3s") if use_b365 else 0
 
-    budgets_actifs = {k: v for k, v in zip(["Winamax", "Betclic", "Unibet", "Bet365"], [solde_winamax, solde_betclic, solde_unibet, solde_bet365]) if v > 0}
+    budgets_actifs = {k: v for k, v in zip(["Winamax", "Betclic", "Unibet", "Bet365"], [solde_winamax, solde_betclic, solde_unibet, solde_b365]) if v > 0}
     nb_matchs = st.radio("Nombre de matchs à combiner", [2, 3], horizontal=True, format_func=lambda x: f"{x} matchs")
 
     if st.button("Calculer la conversion optimale", type="primary"):
         if not budgets_actifs: st.error("Sélectionne au moins un bookmaker avec solde > 0.")
         else:
-            with st.spinner(f"Analyse du championnat '{CHAMPIONNATS_FR[sport_selectionne]}' et fusion des cotes..."):
+            with st.spinner("Analyse globale de tous les championnats et fusion des cotes..."):
                 
                 tous_les_matchs_bruts = []
 
@@ -268,7 +263,7 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                                         "original_away": a,
                                         "bookmaker": b_name,
                                         "cotes": [c1, cN, c2],
-                                        "champ": CHAMPIONNATS_FR.get(sport, sport),
+                                        "champ": CHAMPIONNATS_FR.get(sport, "Global / Local"),
                                         "date": dt_str
                                     })
                                 except: pass
@@ -298,10 +293,10 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                 matchs_valides = sorted(matchs_valides, key=lambda x: x["TRJ_moyen"], reverse=True)
                 
                 if len(matchs_valides) < nb_matchs: 
-                    st.error(f"⚠️ {len(matchs_valides)} match(s) commun(s) trouvé(s) pour le championnat '{CHAMPIONNATS_FR[sport_selectionne]}'. Change de championnat dans le menu de gauche ou utilise la Page 3.")
+                    st.error(f"⚠️ {len(matchs_valides)} match(s) commun(s) trouvé(s) au total. Il en faut au moins {nb_matchs} pour faire le combiné. Vérifie tes sources ou utilise la Page 3.")
                 else:
                     meilleur_profit, meilleure_allocation, meilleur_combo, meilleure_matrice = 0, {}, None, {}
-                    for combo in itertools.combinations(matchs_valides[:12], nb_matchs):
+                    for combo in itertools.combinations(matchs_valides[:15], nb_matchs):
                         odds_matrix = {b: [np.prod([combo[m_idx]["cotes"][b][out] for m_idx, out in enumerate(outcomes)]) for outcomes in itertools.product([0, 1, 2], repeat=nb_matchs)] for b in budgets_actifs.keys()}
                         profit, allocations = optimize_allocation(odds_matrix, budgets_actifs)
                         if profit > meilleur_profit: 
