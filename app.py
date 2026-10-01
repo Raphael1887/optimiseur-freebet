@@ -32,10 +32,11 @@ CHAMPIONNATS_FR = {
 }
 CHAMPIONNATS = list(CHAMPIONNATS_FR.keys())
 
+# RESTAURATION DU CIBLAGE STRICT ANJ
 BOOKMAKERS = {
-    "Betclic": "betclic",
-    "Unibet": "unibet",
-    "Winamax": "winamax",
+    "Betclic (FR)": "betclic_fr",
+    "Unibet (FR)": "unibet_fr",
+    "Winamax (FR)": "winamax_fr",
 }
 
 # --- FONCTIONS UTILITAIRES DE BASE ---
@@ -137,7 +138,6 @@ page = st.sidebar.radio("Choisis ton module :", [
 ])
 
 st.sidebar.markdown("---")
-# Le bouton de rafraîchissement est conservé seul
 if st.sidebar.button(f"🔄 Rafraîchir toutes les cotes API"):
     fetch_all_odds.clear()
     st.sidebar.success("Cache vidé !")
@@ -151,8 +151,8 @@ raw_data, api_error = fetch_all_odds()
 if page == "🔍 Page 1 : Mono-Bookmaker":
     st.title("⚽ Optimiseur de Freebets (Simple)")
     
-    nom_bookmaker = st.selectbox("Choisis ton bookmaker :", list(BOOKMAKERS.keys()) + ["Betclic (FR)", "Winamax (FR)", "Unibet (FR)"])
-    bookmaker_key = "winamax" if "winamax" in nom_bookmaker.lower() else "unibet" if "unibet" in nom_bookmaker.lower() else "betclic"
+    nom_bookmaker = st.selectbox("Choisis ton bookmaker :", list(BOOKMAKERS.keys()))
+    bookmaker_key = BOOKMAKERS[nom_bookmaker]
 
     if st.button(f"🔍 Chercher les meilleurs matchs sur {nom_bookmaker}"):
         matchs_bookie = []
@@ -161,7 +161,8 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
             if api_error: st.error(api_error)
             
             for sport, match in raw_data:
-                data_bookie = next((b for b in match.get("bookmakers", []) if bookmaker_key in b["key"].lower()), None)
+                # ÉGALITÉ STRICTE (==) POUR SÉCURISER L'EXTRACTION FR
+                data_bookie = next((b for b in match.get("bookmakers", []) if bookmaker_key == b["key"].lower()), None)
                 if data_bookie:
                     h2h = next((m for m in data_bookie["markets"] if m["key"] == "h2h"), None)
                     if h2h and len(h2h["outcomes"]) == 3:
@@ -255,9 +256,11 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                     for b in match.get("bookmakers", []):
                         b_key = b["key"].lower()
                         bookie_name = None
-                        if "winamax" in b_key and "Winamax" in budgets_actifs: bookie_name = "Winamax"
-                        elif "betclic" in b_key and "Betclic" in budgets_actifs: bookie_name = "Betclic"
-                        elif "unibet" in b_key and "Unibet" in budgets_actifs: bookie_name = "Unibet"
+                        
+                        # ÉGALITÉ STRICTE (==) POUR SÉCURISER L'EXTRACTION FR CROISÉE
+                        if b_key == "winamax_fr" and "Winamax" in budgets_actifs: bookie_name = "Winamax"
+                        elif b_key == "betclic_fr" and "Betclic" in budgets_actifs: bookie_name = "Betclic"
+                        elif b_key == "unibet_fr" and "Unibet" in budgets_actifs: bookie_name = "Unibet"
                         
                         if bookie_name:
                             h2h = next((m for m in b["markets"] if m["key"] == "h2h"), None)
