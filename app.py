@@ -5,7 +5,7 @@ import pandas as pd
 import datetime
 import numpy as np
 from scipy.optimize import linprog
-import re  # Ajout de re pour le nettoyage des textes
+from thefuzz import fuzz  # NOUVEAU : Pour la correspondance intelligente des noms d'équipes
 
 # --- CONFIGURATION API ET JSONBIN ---
 try:
@@ -43,19 +43,7 @@ BOOKMAKERS = {
     "Bet365 (Local)": "bet365_maison"
 }
 
-# --- FONCTIONS UTILITAIRES ---
-def simplifier_nom(nom):
-    """Nettoie le nom de l'équipe pour permettre la fusion Bet365 + Winamax"""
-    if not nom: return ""
-    nom = nom.lower()
-    nom = nom.replace("é", "e").replace("è", "e").replace("ê", "e").replace("à", "a")
-    mots_parasites = ["fc ", " fc", "stade ", "olympique ", " de ", " sporting", " racing", " united", " city"]
-    for m in mots_parasites:
-        nom = nom.replace(m, "")
-    nom = nom.replace("paris saint germain", "parissg").replace("psg", "parissg")
-    nom = re.sub(r'[^a-z0-9]', '', nom) # Garde uniquement les lettres et chiffres
-    return nom[:7] # On garde les 7 premières lettres (suffisant pour identifier une équipe)
-
+# --- FONCTIONS UTILISATEURS ---
 def calculer_taux_conversion_combine(match1, match2, match3):
     somme_inverses = 0
     for c1 in match1["cotes"]:
@@ -106,7 +94,7 @@ def fetch_all_odds():
                 bet365_data = resp_bin.json().get('record', [])
                 for item in bet365_data:
                     try:
-                        parts = item["Match"].split("-") # Séparation par tiret (format du scraper)
+                        parts = item["Match"].split("-")
                         if len(parts) == 2:
                             home, away = parts[0].strip(), parts[1].strip()
                             match_api_format = {
@@ -165,10 +153,8 @@ page = st.sidebar.radio("Choisis ton module :", [
 st.sidebar.markdown("---")
 if st.sidebar.button("🔄 Rafraîchir toutes les cotes API"):
     fetch_all_odds.clear()
-    if 'resultats_optimisation' in st.session_state:
-        del st.session_state['resultats_optimisation']
-    if 'resultats_optimisation_p3' in st.session_state:
-        del st.session_state['resultats_optimisation_p3']
+    if 'resultats_optimisation' in st.session_state: del st.session_state['resultats_optimisation']
+    if 'resultats_optimisation_p3' in st.session_state: del st.session_state['resultats_optimisation_p3']
     st.sidebar.success("Cache vidé !")
 
 raw_data, api_error = fetch_all_odds()
@@ -196,11 +182,9 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
                             c1 = next((o["price"] for o in h2h["outcomes"] if o["name"] == h), h2h["outcomes"][0]["price"])
                             cN = next((o["price"] for o in h2h["outcomes"] if o["name"] == "Draw"), h2h["outcomes"][1]["price"])
                             c2 = next((o["price"] for o in h2h["outcomes"] if o["name"] == a), h2h["outcomes"][2]["price"])
-                            
                             cotes = [c1, cN, c2]
                             dt_str = match.get('commence_time', '')
-                            try:
-                                dt_str = pd.to_datetime(dt_str).tz_convert('Europe/Paris').strftime('%d/%m/%Y %H:%M') if "Scraping" not in dt_str else dt_str
+                            try: dt_str = pd.to_datetime(dt_str).tz_convert('Europe/Paris').strftime('%d/%m/%Y %H:%M') if "Scraping" not in dt_str else dt_str
                             except: pass
                             matchs_bookie.append({"Championnat": CHAMPIONNATS_FR.get(sport, sport), "Date": dt_str, "Home": h, "Away": a, "cotes": cotes, "TRJ": calculer_trj(cotes)})
                         except: pass
@@ -213,7 +197,6 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
                 for combo in itertools.combinations(matchs_tries, 3):
                     taux = calculer_taux_conversion_combine(*combo)
                     if taux > meilleur_taux: meilleur_taux, meilleure_combo = taux, combo
-                
                 st.subheader("🏆 Meilleure combinaison")
                 st.metric("Taux de conversion global estimé", f"{meilleur_taux * 100:.2f} %".replace(".", ","))
                 lignes = [{"Compétition": m["Championnat"], "Date": m["Date"], "Équipe 1": m["Home"], "Nul": "NUL", "Équipe 2": m["Away"], "Victoire": m["cotes"][0], "Cote Nul": m["cotes"][1], "Défaite": m["cotes"][2]} for m in meilleure_combo]
@@ -222,10 +205,10 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
         else: st.warning("Aucun match trouvé.")
 
 # ==========================================
-# PAGE 2 : MULTI-BOOKMAKERS (CORRIGÉE)
+# PAGE 2 : MULTI-BOOKMAKERS (AVEC CORRESPONDANCE FLOUE)
 # ==========================================
 elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
-    st.title("Conversion de Freebets (Automatique)")
+    st.title("Conversion de Freebets (Automatique & Fuzzy Matching)")
     
     col1, col2, col3, col4 = st.columns(4)
     with col1:
@@ -247,27 +230,19 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
     if st.button("Calculer la conversion optimale", type="primary"):
         if not budgets_actifs: st.error("Sélectionne au moins un bookmaker avec solde > 0.")
         else:
-            with st.spinner("Fusion des API et Optimisation mathématique..."):
+            with st.spinner("Recherche et fusion intelligente des correspondances..."):
                 
-                dict_agregation = {}
-                
+                # ÉTAPE 1 : Collecte de tous les matchs par bookmaker
+                # Structure : [ { "home": "...", "away": "...", "bookmakers": { "Winamax": [c1, cN, c2], ... } } ]
+                tous_les_matchs_bruts = []
+
                 for sport, match in raw_data:
                     dt_str = match.get('commence_time', '')
                     try: dt_str = pd.to_datetime(dt_str).tz_convert('Europe/Paris').strftime('%d/%m %H:%M') if "Scraping" not in dt_str else "N/A"
                     except: dt_str = "N/A"
 
-                    # Création d'une clé universelle pour le match (pour fusionner Winamax et Bet365)
-                    h_clean = simplifier_nom(match['home_team'])
-                    a_clean = simplifier_nom(match['away_team'])
-                    match_cle = f"{h_clean}-{a_clean}"
-
-                    if match_cle not in dict_agregation:
-                        dict_agregation[match_cle] = {
-                            "Home": match['home_team'], "Away": match['away_team'], 
-                            "Date": dt_str, "Championnat": CHAMPIONNATS_FR.get(sport, sport), 
-                            "cotes": {}
-                        }
-
+                    h, a = match['home_team'], match['away_team']
+                    
                     for b in match.get("bookmakers", []):
                         b_key = b["key"].lower()
                         b_name = "Winamax" if b_key == "winamax_fr" and "Winamax" in budgets_actifs else \
@@ -278,17 +253,47 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                         if b_name:
                             h2h = next((m for m in b["markets"] if m["key"] == "h2h"), None)
                             if h2h and len(h2h["outcomes"]) == 3:
-                                # Extraction sécurisée (gère les différences de noms dans les API)
                                 try:
                                     c1 = h2h["outcomes"][0]["price"]
                                     cN = h2h["outcomes"][1]["price"]
                                     c2 = h2h["outcomes"][2]["price"]
-                                    dict_agregation[match_cle]["cotes"][b_name] = [c1, cN, c2]
+                                    tous_les_matchs_bruts.append({
+                                        "home": h.strip().lower(),
+                                        "away": a.strip().lower(),
+                                        "original_home": h,
+                                        "original_away": a,
+                                        "bookmaker": b_name,
+                                        "cotes": [c1, cN, c2],
+                                        "champ": CHAMPIONNATS_FR.get(sport, sport),
+                                        "date": dt_str
+                                    })
                                 except: pass
 
-                # Filtrage : On garde UNIQUEMENT les matchs qui ont toutes les cotes des bookies sélectionnés
+                # ÉTAPE 2 : Fusion intelligente via correspondance floue (Fuzzy Matching)
+                matchs_fusionnes = []
+                
+                for m in tous_les_matchs_bruts:
+                    trouve = False
+                    for mf in matchs_fusionnes:
+                        # Si les noms se ressemblent à plus de 75% pour l'équipe 1 et l'équipe 2
+                        if fuzz.ratio(m["home"], mf["home"]) > 75 and fuzz.ratio(m["away"], mf["away"]) > 75:
+                            mf["cotes"][m["bookmaker"]] = m["cotes"]
+                            trouve = True
+                            break
+                    if not trouve:
+                        matchs_fusionnes.append({
+                            "Home": m["original_home"],
+                            "Away": m["original_away"],
+                            "Date": m["date"],
+                            "Championnat": m["champ"],
+                            "home": m["home"],
+                            "away": m["away"],
+                            "cotes": {m["bookmaker"]: m["cotes"]}
+                        })
+
+                # ÉTAPE 3 : Filtrage final (on ne garde que ceux qui ont TOUS les bookmakers demandés)
                 matchs_valides = []
-                for data in dict_agregation.values():
+                for data in matchs_fusionnes:
                     if len(data["cotes"]) == len(budgets_actifs):
                         data["TRJ_moyen"] = np.mean([calculer_trj(c) for c in data["cotes"].values()])
                         matchs_valides.append(data)
@@ -296,7 +301,7 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                 matchs_valides = sorted(matchs_valides, key=lambda x: x["TRJ_moyen"], reverse=True)
                 
                 if len(matchs_valides) < nb_matchs: 
-                    st.error("Pas assez de matchs disponibles sur TOUS les bookmakers sélectionnés simultanément. Vérifie qu'il y a bien des matchs communs en cours.")
+                    st.error(f"⚠️ {len(matchs_valides)} match(s) commun(s) trouvé(s) avec le fuzzy matching. Il en faut au moins {nb_matchs}. Essaie de décocher un bookmaker ou d'utiliser la Page 3.")
                 else:
                     meilleur_profit, meilleure_allocation, meilleur_combo, meilleure_matrice = 0, {}, None, {}
                     for combo in itertools.combinations(matchs_valides[:12], nb_matchs):
