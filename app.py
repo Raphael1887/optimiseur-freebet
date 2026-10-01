@@ -5,7 +5,7 @@ import pandas as pd
 import datetime
 import numpy as np
 from scipy.optimize import linprog
-from thefuzz import fuzz  # NOUVEAU : Pour la correspondance intelligente des noms d'équipes
+from thefuzz import fuzz
 
 # --- CONFIGURATION API ET JSONBIN ---
 try:
@@ -60,14 +60,16 @@ def calculer_trj(cotes):
     return (1 / marge_raw) * 100
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def fetch_all_odds():
+def fetch_all_odds(sport_cible=None):
     tous_les_matchs = []
     api_error = None
     cle_index = 0
     
+    sports_a_chercher = [sport_cible] if sport_cible else CHAMPIONNATS
+
     with httpx.Client(timeout=15.0) as client:
         # 1. Extraction The-Odds-API
-        for sport in CHAMPIONNATS:
+        for sport in sports_a_chercher:
             if api_error and "Toutes les clés" in api_error: break
             succes = False
             while not succes and cle_index < len(API_KEYS):
@@ -86,7 +88,7 @@ def fetch_all_odds():
                 else:
                     succes = True 
 
-        # 2. Extraction JSONBin
+        # 2. Extraction JSONBin (Bet365 Local)
         try:
             url_bin = f"https://api.jsonbin.io/v3/b/{JSONBIN_ID}/latest"
             resp_bin = client.get(url_bin, headers={"X-Master-Key": JSONBIN_KEY})
@@ -109,7 +111,9 @@ def fetch_all_odds():
                                     ]}]
                                 }]
                             }
-                            tous_les_matchs.append(("soccer_uefa_nations_league", match_api_format))
+                            # On injecte dans le sport cible (par défaut Premier League ou UEFA)
+                            sport_tag = sport_cible if sport_cible else "soccer_epl"
+                            tous_les_matchs.append((sport_tag, match_api_format))
                     except: pass
         except: pass
 
@@ -151,13 +155,15 @@ page = st.sidebar.radio("Choisis ton module :", [
 ])
 
 st.sidebar.markdown("---")
+sport_selectionne = st.sidebar.selectbox("Filtrer par Championnat (API) :", list(CHAMPIONNATS_FR.keys()), format_func=lambda x: CHAMPIONNATS_FR[x])
+
 if st.sidebar.button("🔄 Rafraîchir toutes les cotes API"):
     fetch_all_odds.clear()
     if 'resultats_optimisation' in st.session_state: del st.session_state['resultats_optimisation']
     if 'resultats_optimisation_p3' in st.session_state: del st.session_state['resultats_optimisation_p3']
     st.sidebar.success("Cache vidé !")
 
-raw_data, api_error = fetch_all_odds()
+raw_data, api_error = fetch_all_odds(sport_selectionne)
 COULEURS_MATCHS = ["🔵", "🟢", "🟠"]
 
 # ==========================================
@@ -205,7 +211,7 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
         else: st.warning("Aucun match trouvé.")
 
 # ==========================================
-# PAGE 2 : MULTI-BOOKMAKERS (AVEC CORRESPONDANCE FLOUE)
+# PAGE 2 : MULTI-BOOKMAKERS (AVEC FILTRE DE CHAMPIONNAT)
 # ==========================================
 elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
     st.title("Conversion de Freebets (Automatique & Fuzzy Matching)")
@@ -230,10 +236,8 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
     if st.button("Calculer la conversion optimale", type="primary"):
         if not budgets_actifs: st.error("Sélectionne au moins un bookmaker avec solde > 0.")
         else:
-            with st.spinner("Recherche et fusion intelligente des correspondances..."):
+            with st.spinner(f"Analyse du championnat '{CHAMPIONNATS_FR[sport_selectionne]}' et fusion des cotes..."):
                 
-                # ÉTAPE 1 : Collecte de tous les matchs par bookmaker
-                # Structure : [ { "home": "...", "away": "...", "bookmakers": { "Winamax": [c1, cN, c2], ... } } ]
                 tous_les_matchs_bruts = []
 
                 for sport, match in raw_data:
@@ -269,29 +273,22 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                                     })
                                 except: pass
 
-                # ÉTAPE 2 : Fusion intelligente via correspondance floue (Fuzzy Matching)
                 matchs_fusionnes = []
-                
                 for m in tous_les_matchs_bruts:
                     trouve = False
                     for mf in matchs_fusionnes:
-                        # Si les noms se ressemblent à plus de 75% pour l'équipe 1 et l'équipe 2
-                        if fuzz.ratio(m["home"], mf["home"]) > 75 and fuzz.ratio(m["away"], mf["away"]) > 75:
+                        if fuzz.ratio(m["home"], mf["home"]) > 70 and fuzz.ratio(m["away"], mf["away"]) > 70:
                             mf["cotes"][m["bookmaker"]] = m["cotes"]
                             trouve = True
                             break
                     if not trouve:
                         matchs_fusionnes.append({
-                            "Home": m["original_home"],
-                            "Away": m["original_away"],
-                            "Date": m["date"],
-                            "Championnat": m["champ"],
-                            "home": m["home"],
-                            "away": m["away"],
+                            "Home": m["original_home"], "Away": m["original_away"],
+                            "Date": m["date"], "Championnat": m["champ"],
+                            "home": m["home"], "away": m["away"],
                             "cotes": {m["bookmaker"]: m["cotes"]}
                         })
 
-                # ÉTAPE 3 : Filtrage final (on ne garde que ceux qui ont TOUS les bookmakers demandés)
                 matchs_valides = []
                 for data in matchs_fusionnes:
                     if len(data["cotes"]) == len(budgets_actifs):
@@ -301,7 +298,7 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                 matchs_valides = sorted(matchs_valides, key=lambda x: x["TRJ_moyen"], reverse=True)
                 
                 if len(matchs_valides) < nb_matchs: 
-                    st.error(f"⚠️ {len(matchs_valides)} match(s) commun(s) trouvé(s) avec le fuzzy matching. Il en faut au moins {nb_matchs}. Essaie de décocher un bookmaker ou d'utiliser la Page 3.")
+                    st.error(f"⚠️ {len(matchs_valides)} match(s) commun(s) trouvé(s) pour le championnat '{CHAMPIONNATS_FR[sport_selectionne]}'. Change de championnat dans le menu de gauche ou utilise la Page 3.")
                 else:
                     meilleur_profit, meilleure_allocation, meilleur_combo, meilleure_matrice = 0, {}, None, {}
                     for combo in itertools.combinations(matchs_valides[:12], nb_matchs):
@@ -357,7 +354,7 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
 # ==========================================
 elif page == "✍️ Page 3 : Saisie Manuelle":
     st.title("Conversion de Freebets (Saisie Manuelle)")
-    st.info("💡 Idéal pour les matchs introuvables sur l'API (ex: Unibet), les boosts de cotes, ou quand vous êtes sur votre téléphone loin de votre PC.")
+    st.info("💡 Idéal pour les matchs introuvables sur l'API, les boosts de cotes, ou quand vous êtes sur votre téléphone.")
     
     col1, col2, col3, col4 = st.columns(4)
     with col1:
@@ -367,10 +364,10 @@ elif page == "✍️ Page 3 : Saisie Manuelle":
         use_b_m = st.checkbox("Betclic", value=False, key="um_b")
         solde_b_m = st.number_input("Montant (€)", value=100.0, step=10.0, key="sm_b") if use_b_m else 0
     with col3:
-        use_u_m = st.checkbox("Unibet", value=True, key="um_u")
+        use_u_m = st.checkbox("Unibet", value=False, key="um_u")
         solde_u_m = st.number_input("Montant (€)", value=100.0, step=10.0, key="sm_u") if use_u_m else 0
     with col4:
-        use_b3_m = st.checkbox("Bet365", value=False, key="um_b3")
+        use_b3_m = st.checkbox("Bet365", value=True, key="um_b3")
         solde_b3_m = st.number_input("Montant (€)", value=100.0, step=10.0, key="sm_b3") if use_b3_m else 0
 
     budgets_manuels = {k: v for k, v in zip(["Winamax", "Betclic", "Unibet", "Bet365"], [solde_w_m, solde_b_m, solde_u_m, solde_b3_m]) if v > 0}
