@@ -13,7 +13,7 @@ try:
 except:
     API_KEYS = ["CLE_SECOURS_1"] 
 
-JSONBIN_ID = "6abe5d99ffd5d1605342b244"
+JSONBIN_ID = "6abe7d9cac6210605a09801d"
 JSONBIN_KEY = "$2a$10$WjOt79lOb8qEpwu5tkp5oucKNEuD7ajfjMcQ0h6m6NiWzjaIaxQDi"
 
 REGIONS = "eu"
