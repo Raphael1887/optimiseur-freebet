@@ -67,7 +67,7 @@ def fetch_all_odds():
     cle_index = 0
     
     with httpx.Client(timeout=15.0) as client:
-        # 1. Extraction The-Odds-API (Betclic, Winamax, PMU, etc.)
+        # 1. Extraction The-Odds-API
         for sport in CHAMPIONNATS:
             if api_error and "Toutes les clés" in api_error: break
             succes = False
@@ -243,7 +243,6 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
     with col_btn:
         calc_btn = st.button("Calculer la conversion optimale", type="primary")
     with col_opt:
-        # NOUVEAUTÉ : La case Meilleur Taux
         meilleur_taux_opt = st.checkbox("✅ Meilleur taux possible", value=False, help="Cherche le pourcentage le plus élevé quitte à ne pas utiliser tous les bookmakers sélectionnés.")
 
     if calc_btn:
@@ -323,7 +322,6 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                     meilleur_profit, meilleur_taux_val = 0, 0
                     meilleure_allocation, meilleur_combo, meilleure_matrice, meilleur_budget = {}, None, {}, {}
                     
-                    # NOUVEAUTÉ : Génération des sous-ensembles si option cochée
                     if meilleur_taux_opt:
                         sous_ensembles = [s for r in range(1, len(budgets_actifs)+1) for s in itertools.combinations(budgets_actifs.keys(), r)]
                     else:
@@ -340,7 +338,6 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                                 total_invest = sum(current_budgets.values())
                                 taux = profit / total_invest
                                 
-                                # Logique d'optimisation
                                 if meilleur_taux_opt:
                                     if taux > meilleur_taux_val:
                                         meilleur_taux_val = taux
@@ -376,6 +373,19 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
         c2.info(f"**{(res['profit'] / res['total_utilise']) * 100:.2f} %**\n\nConversion")
         c3.metric("Tickets", sum(1 for allocs in res['allocations'].values() for mise in allocs if mise >= 0.10))
         c4.metric("Dépense", f"{res['total_utilise']:.2f} €")
+
+        # NOUVEAUTÉ : Tableau récapitulatif des investissements
+        st.markdown("### 🏦 Récapitulatif des Investissements")
+        recap_invest = []
+        for b_name, mises in res['allocations'].items():
+            total_mise = sum(m for m in mises if m >= 0.10)
+            if total_mise > 0:
+                recap_invest.append({
+                    "Bookmaker": b_name,
+                    "Total Misé": f"{total_mise:.2f} €"
+                })
+        if recap_invest:
+            st.dataframe(pd.DataFrame(recap_invest), use_container_width=True, hide_index=True)
 
         st.markdown("### 📊 Récapitulatif des cotes")
         cols = st.columns(nb_matchs)
@@ -475,7 +485,7 @@ elif page == "✍️ Page 3 : Saisie Manuelle":
         with col_btn_m:
             calc_btn_m = st.button("Calculer la conversion", type="primary")
         with col_opt_m:
-            meilleur_taux_opt_m = st.checkbox("✅ Meilleur taux possible", value=False, key="mt_m", help="Cherche le meilleur pourcentage (ex: 85%) quitte à ignorer un bookmaker sélectionné.")
+            meilleur_taux_opt_m = st.checkbox("✅ Meilleur taux possible", value=False, key="mt_m", help="Cherche le meilleur pourcentage quitte à ignorer un bookmaker sélectionné.")
 
         if calc_btn_m:
             with st.spinner("Optimisation en cours..."):
@@ -528,6 +538,19 @@ elif page == "✍️ Page 3 : Saisie Manuelle":
         c2.info(f"**{(res_m['profit'] / res_m['total_utilise']) * 100:.2f} %**\n\nConversion")
         c3.metric("Tickets", sum(1 for allocs in res_m['allocations'].values() for mise in allocs if mise >= 0.10))
         c4.metric("Dépense", f"{res_m['total_utilise']:.2f} €")
+
+        # NOUVEAUTÉ : Tableau récapitulatif des investissements (Page 3)
+        st.markdown("### 🏦 Récapitulatif des Investissements")
+        recap_invest_m = []
+        for b_name, mises in res_m['allocations'].items():
+            total_mise_m = sum(m for m in mises if m >= 0.10)
+            if total_mise_m > 0:
+                recap_invest_m.append({
+                    "Bookmaker": b_name,
+                    "Total Misé": f"{total_mise_m:.2f} €"
+                })
+        if recap_invest_m:
+            st.dataframe(pd.DataFrame(recap_invest_m), use_container_width=True, hide_index=True)
 
         outcomes_indices_m = list(itertools.product([0, 1, 2], repeat=nb_matchs_manuels))
         nom_i_m = lambda m, i, idx: f"{COULEURS_MATCHS[idx]} {m['Home'] if i == 0 else 'Nul' if i == 1 else m['Away']}"
