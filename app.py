@@ -123,19 +123,34 @@ def fetch_all_odds():
 
     return tous_les_matchs, api_error
 
+# 🚨 NOUVEAU MOTEUR MATHÉMATIQUE (Gère la déduction du Cash)
 def optimize_allocation(odds_matrix, budgets):
     bookies = list(budgets.keys())
     B, O = len(bookies), len(odds_matrix[bookies[0]])
     c = np.zeros(B * O + 1)
     c[-1] = -1
-    A_ub, b_ub = np.zeros((O, B * O + 1)), np.zeros(O)
+    A_ub = np.zeros((O, B * O + 1))
+    b_ub = np.zeros(O)
 
     for i in range(O):
         for k, b_name in enumerate(bookies):
-            A_ub[i, k * O + i] = -(odds_matrix[b_name][i] - 1)
+            is_cash = "[CASH]" in b_name
+            for j in range(O):
+                idx = k * O + j
+                if j == i:
+                    # Si c'est l'issue gagnante, le bénéfice est (Cote - 1)
+                    A_ub[i, idx] = -(odds_matrix[b_name][i] - 1)
+                else:
+                    # Si c'est une issue perdante :
+                    # Un Freebet perdant coûte 0. Du Cash perdant te coûte ta mise (-1).
+                    if is_cash:
+                        A_ub[i, idx] = 1 
+                    else:
+                        A_ub[i, idx] = 0
         A_ub[i, -1] = 1
 
-    A_budget, b_budget = np.zeros((B, B * O + 1)), np.zeros(B)
+    A_budget = np.zeros((B, B * O + 1))
+    b_budget = np.zeros(B)
     for k, b_name in enumerate(bookies):
         A_budget[k, k * O : (k + 1) * O] = 1
         b_budget[k] = budgets[b_name]
@@ -161,8 +176,8 @@ page = st.sidebar.radio("Choisis ton module :", [
 st.sidebar.markdown("---")
 if st.sidebar.button("🔄 Rafraîchir toutes les cotes API"):
     fetch_all_odds.clear()
-    if 'resultats_optimisation' in st.session_state: del st.session_state['resultats_optimisation']
-    if 'resultats_optimisation_p3' in st.session_state: del st.session_state['resultats_optimisation_p3']
+    for key in ['resultats_optimisation', 'resultats_optimisation_p3']:
+        if key in st.session_state: del st.session_state[key]
     st.sidebar.success("Cache vidé !")
 
 raw_data, api_error = fetch_all_odds()
@@ -216,8 +231,9 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
 # PAGE 2 : MULTI-BOOKMAKERS
 # ==========================================
 elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
-    st.title("Conversion de Freebets (Multi-Bookmakers)")
+    st.title("Conversion de Freebets (Mode Avancé)")
     
+    st.subheader("🎁 1. Tes Freebets à convertir")
     col1, col2, col3, col4, col5 = st.columns(5)
     with col1:
         use_winamax = st.checkbox("Winamax", value=False)
@@ -232,23 +248,40 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
         use_pmu = st.checkbox("PMU Sport", value=False)
         solde_pmu = st.number_input("Montant (€)", value=100.0, step=10.0, key="ps") if use_pmu else 0
     with col5:
-        use_b365 = st.checkbox("Bet365 (Local)", value=True)
+        use_b365 = st.checkbox("Bet365 (Local)", value=False)
         solde_b365 = st.number_input("Montant (€)", value=100.0, step=10.0, key="b3s") if use_b365 else 0
 
-    budgets_actifs = {k: v for k, v in zip(["Winamax", "Betclic", "Unibet", "PMU Sport", "Bet365"], 
+    budgets_freebets = {k: v for k, v in zip(["Winamax", "Betclic", "Unibet", "PMU Sport", "Bet365 (Local)"], 
                                            [solde_winamax, solde_betclic, solde_unibet, solde_pmu, solde_b365]) if v > 0}
+    
+    st.markdown("---")
+    st.subheader("🛡️ 2. Mode Safe (Couverture en Cash)")
+    st.info("Sélectionne le bookmaker où se trouve ton argent réel. L'algorithme déduira automatiquement cette somme du profit final pour te donner ton VRAI bénéfice net.")
+    col_c1, col_c2 = st.columns(2)
+    with col_c1:
+        cash_bookie = st.selectbox("Bookmaker de couverture :", ["Aucun (Freebets uniquement)"] + list(BOOKMAKERS.keys()), index=5)
+    with col_c2:
+        if cash_bookie != "Aucun (Freebets uniquement)":
+            cash_solde = st.number_input("Bankroll Cash disponible (€)", value=500.0, step=50.0, help="Ceci est un plafond, l'algorithme n'utilisera que le minimum syndical.")
+        else:
+            cash_solde = 0
+            
+    budgets_cash = {f"{cash_bookie} [CASH]": cash_solde} if cash_bookie != "Aucun (Freebets uniquement)" and cash_solde > 0 else {}
+    budgets_actifs = {**budgets_freebets, **budgets_cash}
+
+    st.markdown("---")
     nb_matchs = st.radio("Nombre de matchs à combiner", [2, 3], horizontal=True, format_func=lambda x: f"{x} matchs")
 
     col_btn, col_opt = st.columns([1, 2])
     with col_btn:
-        calc_btn = st.button("Calculer la conversion optimale", type="primary")
+        calc_btn = st.button("Calculer la conversion", type="primary")
     with col_opt:
-        meilleur_taux_opt = st.checkbox("✅ Meilleur taux possible", value=False, help="Cherche le pourcentage le plus élevé quitte à ne pas utiliser tous les bookmakers sélectionnés.")
+        meilleur_taux_opt = st.checkbox("✅ Meilleur taux possible", value=False, help="Cherche le pourcentage le plus élevé quitte à ignorer un des Freebets.")
 
     if calc_btn:
-        if not budgets_actifs: st.error("Sélectionne au moins un bookmaker avec solde > 0.")
+        if not budgets_freebets: st.error("Sélectionne au moins un bookmaker de Freebets avec solde > 0.")
         else:
-            with st.spinner("Fusion intelligente et sécurisation des cotes [1, N, 2]..."):
+            with st.spinner("Fusion des cotes et sécurisation du portefeuille Cash..."):
                 tous_les_matchs_bruts = []
 
                 for sport, match in raw_data:
@@ -258,15 +291,19 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
 
                     h, a = match['home_team'], match['away_team']
                     
+                    # On liste tous les bookmakers dont on a besoin (Freebets + Cash)
+                    bookies_needed = set(budgets_freebets.keys())
+                    if cash_bookie != "Aucun (Freebets uniquement)": bookies_needed.add(cash_bookie)
+                    
                     for b in match.get("bookmakers", []):
                         b_key = b["key"].lower()
-                        b_name = "Winamax" if b_key == "winamax_fr" and "Winamax" in budgets_actifs else \
-                                 "Betclic" if b_key == "betclic_fr" and "Betclic" in budgets_actifs else \
-                                 "Unibet" if b_key == "unibet_fr" and "Unibet" in budgets_actifs else \
-                                 "PMU Sport" if b_key == "pmu_fr" and "PMU Sport" in budgets_actifs else \
-                                 "Bet365" if b_key == "bet365_maison" and "Bet365" in budgets_actifs else None
+                        b_name = "Winamax" if b_key == "winamax_fr" else \
+                                 "Betclic" if b_key == "betclic_fr" else \
+                                 "Unibet" if b_key == "unibet_fr" else \
+                                 "PMU Sport" if b_key == "pmu_fr" else \
+                                 "Bet365 (Local)" if b_key == "bet365_maison" else None
                         
-                        if b_name:
+                        if b_name and b_name in bookies_needed:
                             h2h = next((m for m in b["markets"] if m["key"] == "h2h"), None)
                             if h2h and len(h2h["outcomes"]) == 3:
                                 try:
@@ -275,14 +312,10 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                                     c2 = next(o["price"] for o in h2h["outcomes"] if o["name"].strip().lower() == a.strip().lower())
                                     
                                     tous_les_matchs_bruts.append({
-                                        "home": h.strip().lower(),
-                                        "away": a.strip().lower(),
-                                        "original_home": h,
-                                        "original_away": a,
-                                        "bookmaker": b_name,
-                                        "cotes": [c1, cN, c2],
-                                        "champ": CHAMPIONNATS_FR.get(sport, "Global / Local"),
-                                        "date": dt_str
+                                        "home": h.strip().lower(), "away": a.strip().lower(),
+                                        "original_home": h, "original_away": a,
+                                        "bookmaker": b_name, "cotes": [c1, cN, c2],
+                                        "champ": CHAMPIONNATS_FR.get(sport, "Global / Local"), "date": dt_str
                                     })
                                 except: pass
 
@@ -302,98 +335,79 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                             "cotes": {m["bookmaker"]: m["cotes"]}
                         })
 
-                matchs_valides = []
-                for data in matchs_fusionnes:
-                    if len(data["cotes"]) == len(budgets_actifs):
-                        data["TRJ_moyen"] = np.mean([calculer_trj(c) for c in data["cotes"].values()])
-                        matchs_valides.append(data)
-
-                if len(matchs_valides) < nb_matchs:
-                    for data in matchs_fusionnes:
-                        if len(data["cotes"]) >= 1 and data not in matchs_valides:
-                            data["TRJ_moyen"] = np.mean([calculer_trj(c) for c in data["cotes"].values()])
-                            matchs_valides.append(data)
-
-                matchs_valides = sorted(matchs_valides, key=lambda x: x["TRJ_moyen"], reverse=True)
+                # Filtrage souple pour laisser l'algorithme croiser Freebets et Cash
+                matchs_valides = [m for m in matchs_fusionnes if len(m["cotes"]) >= 1]
+                matchs_valides = sorted(matchs_valides, key=lambda x: np.mean([calculer_trj(c) for c in x["cotes"].values()]), reverse=True)
                 
                 if len(matchs_valides) < nb_matchs: 
-                    st.error(f"⚠ Pas assez de matchs disponibles ({len(matchs_valides)} trouvés). Vérifie que tes scripts envoient bien des données sur le JSONBin.")
+                    st.error("⚠ Pas assez de matchs disponibles.")
                 else:
                     meilleur_profit, meilleur_taux_val = 0, 0
                     meilleure_allocation, meilleur_combo, meilleure_matrice, meilleur_budget = {}, None, {}, {}
                     
                     if meilleur_taux_opt:
-                        sous_ensembles = [s for r in range(1, len(budgets_actifs)+1) for s in itertools.combinations(budgets_actifs.keys(), r)]
+                        fb_keys = list(budgets_freebets.keys())
+                        cash_keys = list(budgets_cash.keys())
+                        sous_ensembles = []
+                        for r in range(1, len(fb_keys)+1):
+                            for s in itertools.combinations(fb_keys, r):
+                                sous_ensembles.append(list(s) + cash_keys)
                     else:
-                        sous_ensembles = [tuple(budgets_actifs.keys())]
+                        sous_ensembles = [list(budgets_actifs.keys())]
 
                     for combo in itertools.combinations(matchs_valides[:15], nb_matchs):
                         for subset in sous_ensembles:
                             current_budgets = {k: budgets_actifs[k] for k in subset}
-                            odds_matrix = {b: [np.prod([combo[m_idx]["cotes"].get(b, [2.0, 3.0, 3.0])[out] for m_idx, out in enumerate(outcomes)]) for outcomes in itertools.product([0, 1, 2], repeat=nb_matchs)] for b in current_budgets.keys()}
+                            
+                            # Astuce : On retire le tag "[CASH]" pour aller chercher la bonne cote dans le dictionnaire
+                            odds_matrix = {b: [np.prod([combo[m_idx]["cotes"].get(b.replace(" [CASH]", ""), [1.01, 1.01, 1.01])[out] for m_idx, out in enumerate(outcomes)]) for outcomes in itertools.product([0, 1, 2], repeat=nb_matchs)] for b in current_budgets.keys()}
                             
                             profit, allocations = optimize_allocation(odds_matrix, current_budgets)
                             
                             if profit > 0:
-                                total_invest = sum(current_budgets.values())
-                                taux = profit / total_invest
+                                fb_used = sum(sum(allocs) for b, allocs in allocations.items() if "[CASH]" not in b)
+                                taux = profit / fb_used if fb_used > 0 else 0
                                 
                                 if meilleur_taux_opt:
                                     if taux > meilleur_taux_val:
-                                        meilleur_taux_val = taux
-                                        meilleur_profit = profit
-                                        meilleure_allocation = allocations
-                                        meilleur_combo = combo
-                                        meilleure_matrice = odds_matrix
-                                        meilleur_budget = current_budgets
+                                        meilleur_taux_val, meilleur_profit = taux, profit
+                                        meilleure_allocation, meilleur_combo, meilleure_matrice, meilleur_budget = allocations, combo, odds_matrix, current_budgets
                                 else:
                                     if profit > meilleur_profit:
-                                        meilleur_profit = profit
-                                        meilleur_taux_val = taux
-                                        meilleure_allocation = allocations
-                                        meilleur_combo = combo
-                                        meilleure_matrice = odds_matrix
-                                        meilleur_budget = current_budgets
+                                        meilleur_profit, meilleur_taux_val = profit, taux
+                                        meilleure_allocation, meilleur_combo, meilleure_matrice, meilleur_budget = allocations, combo, odds_matrix, current_budgets
 
                     if meilleur_combo is not None:
                         st.session_state['resultats_optimisation'] = {
                             'profit': meilleur_profit, 'allocations': meilleure_allocation,
-                            'combo': meilleur_combo, 'matrice': meilleure_matrice,
-                            'budgets': meilleur_budget, 'total_utilise': sum(meilleur_budget.values())
+                            'combo': meilleur_combo, 'matrice': meilleure_matrice, 'budgets': meilleur_budget
                         }
                     else:
-                        st.error("❌ Aucune combinaison rentable trouvée avec ces bookmakers/soldes.")
+                        st.error("❌ Aucune conversion rentable trouvée.")
 
-    # AFFICHAGE
+    # AFFICHAGE DES RÉSULTATS
     if 'resultats_optimisation' in st.session_state:
         res = st.session_state['resultats_optimisation']
         st.markdown("---")
+        
+        # Calculs réels pour l'affichage
+        total_fb_mises = sum(sum(m for m in allocs if m >= 0.10) for b, allocs in res['allocations'].items() if "[CASH]" not in b)
+        total_cash_immobilise = sum(sum(m for m in allocs if m >= 0.10) for b, allocs in res['allocations'].items() if "[CASH]" in b)
+        taux_reel = (res['profit'] / total_fb_mises * 100) if total_fb_mises > 0 else 0
+
         c1, c2, c3, c4 = st.columns(4)
-        c1.success(f"**{res['profit']:.2f} €**\n\nCash net")
-        c2.info(f"**{(res['profit'] / res['total_utilise']) * 100:.2f} %**\n\nConversion")
-        c3.metric("Tickets", sum(1 for allocs in res['allocations'].values() for mise in allocs if mise >= 0.10))
-        c4.metric("Dépense", f"{res['total_utilise']:.2f} €")
+        c1.success(f"**{res['profit']:.2f} €**\n\nBénéfice Net Cash")
+        c2.info(f"**{taux_reel:.2f} %**\n\nTaux Conversion")
+        c3.metric("Freebets Utilisés", f"{total_fb_mises:.2f} €")
+        c4.metric("Cash Immobilisé", f"{total_cash_immobilise:.2f} €")
 
-        # NOUVEAUTÉ : Tableau récapitulatif des investissements
-        st.markdown("### 🏦 Récapitulatif des Investissements")
-        recap_invest = []
-        for b_name, mises in res['allocations'].items():
-            total_mise = sum(m for m in mises if m >= 0.10)
-            if total_mise > 0:
-                recap_invest.append({
-                    "Bookmaker": b_name,
-                    "Total Misé": f"{total_mise:.2f} €"
-                })
-        if recap_invest:
-            st.dataframe(pd.DataFrame(recap_invest), use_container_width=True, hide_index=True)
-
-        st.markdown("### 📊 Récapitulatif des cotes")
+        st.markdown("### 📊 Récapitulatif des cotes (Mode Croisé)")
         cols = st.columns(nb_matchs)
         for i, match in enumerate(res['combo']):
             with cols[i]:
                 st.markdown(f"**{COULEURS_MATCHS[i]} Match {i+1}**\n\n**{match['Home']} - {match['Away']}**")
                 lignes_recap = []
-                for b in res['budgets'].keys():
+                for b in set([k.replace(" [CASH]", "") for k in res['budgets'].keys()]):
                     cotes_b = match['cotes'].get(b, ["N/A", "N/A", "N/A"])
                     c1_val = f"{cotes_b[0]:.2f}" if isinstance(cotes_b[0], float) else cotes_b[0]
                     cN_val = f"{cotes_b[1]:.2f}" if isinstance(cotes_b[1], float) else cotes_b[1]
@@ -405,40 +419,39 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
         outcomes_indices = list(itertools.product([0, 1, 2], repeat=nb_matchs))
         nom_i = lambda m, i, idx: f"{COULEURS_MATCHS[idx]} {m['Home'] if i == 0 else 'Nul' if i == 1 else m['Away']}"
 
-        for b_name, mises in res['allocations'].items():
+        for b_name_brut, mises in res['allocations'].items():
+            b_name = b_name_brut.replace(" [CASH]", "")
+            is_cash = "[CASH]" in b_name_brut
+            label_type = "💶 CASH" if is_cash else "🎁 FREEBET"
+            
             tickets = []
             for i, mise in enumerate(mises):
                 if mise >= 0.10:
                     cotes_comb_str = []
                     for m_idx, out in enumerate(outcomes_indices[i]):
                         cotes_match = res['combo'][m_idx]['cotes'].get(b_name)
-                        if cotes_match:
-                            cotes_comb_str.append(f"{nom_i(res['combo'][m_idx], out, m_idx)} ({cotes_match[out]:.2f})")
-                        else:
-                            cotes_comb_str.append(f"{nom_i(res['combo'][m_idx], out, m_idx)} (N/A)")
+                        if cotes_match: cotes_comb_str.append(f"{nom_i(res['combo'][m_idx], out, m_idx)} ({cotes_match[out]:.2f})")
+                        else: cotes_comb_str.append(f"{nom_i(res['combo'][m_idx], out, m_idx)} (N/A)")
                     
                     combine_str = "  x  ".join(cotes_comb_str)
-                    cote = res['matrice'][b_name][i]
-                    gain_net = mise * (cote - 1)
+                    cote = res['matrice'][b_name_brut][i]
                     
                     tickets.append({
-                        "✅ Fait": False,
-                        "COMBINÉ": combine_str, 
-                        "COTE": f"{cote:.2f}", 
-                        "MISE": f"{mise:.2f} €", 
-                        "GAIN NET": f"{gain_net:.2f} €"
+                        "✅ Fait": False, "COMBINÉ": combine_str, "COTE": f"{cote:.2f}", 
+                        "MISE": f"{mise:.2f} €", "TYPE": label_type
                     })
             if tickets:
-                with st.expander(f"🔴 Tickets sur {b_name}", expanded=True):
-                    st.data_editor(pd.DataFrame(tickets), column_config={"✅ Fait": st.column_config.CheckboxColumn("✅ Fait", default=False)}, disabled=["COMBINÉ", "COTE", "MISE", "GAIN NET"], hide_index=True, use_container_width=True, key=f"ed_{b_name}")
+                with st.expander(f"🔴 Tickets sur {b_name} ({label_type})", expanded=True):
+                    st.data_editor(pd.DataFrame(tickets), column_config={"✅ Fait": st.column_config.CheckboxColumn("✅ Fait", default=False)}, disabled=["COMBINÉ", "COTE", "MISE", "TYPE"], hide_index=True, use_container_width=True, key=f"ed_{b_name_brut}")
 
 # ==========================================
 # PAGE 3 : SAISIE MANUELLE
 # ==========================================
 elif page == "✍️ Page 3 : Saisie Manuelle":
-    st.title("Conversion de Freebets (Saisie Manuelle)")
+    st.title("Conversion (Saisie Manuelle)")
     st.info("💡 Idéal pour les matchs introuvables sur l'API, les boosts de cotes, ou en déplacement.")
     
+    st.subheader("🎁 1. Tes Freebets à convertir")
     col1, col2, col3, col4, col5 = st.columns(5)
     with col1:
         use_w_m = st.checkbox("Winamax", value=False, key="um_w")
@@ -453,16 +466,36 @@ elif page == "✍️ Page 3 : Saisie Manuelle":
         use_p_m = st.checkbox("PMU Sport", value=False, key="um_p")
         solde_p_m = st.number_input("Montant (€)", value=100.0, step=10.0, key="sm_p") if use_p_m else 0
     with col5:
-        use_b3_m = st.checkbox("Bet365", value=True, key="um_b3")
+        use_b3_m = st.checkbox("Bet365", value=False, key="um_b3")
         solde_b3_m = st.number_input("Montant (€)", value=100.0, step=10.0, key="sm_b3") if use_b3_m else 0
 
-    budgets_manuels = {k: v for k, v in zip(["Winamax", "Betclic", "Unibet", "PMU Sport", "Bet365"], 
+    budgets_freebets_m = {k: v for k, v in zip(["Winamax", "Betclic", "Unibet", "PMU Sport", "Bet365"], 
                                             [solde_w_m, solde_b_m, solde_u_m, solde_p_m, solde_b3_m]) if v > 0}
+                                            
+    st.markdown("---")
+    st.subheader("🛡️ 2. Mode Safe (Couverture en Cash)")
+    col_c1_m, col_c2_m = st.columns(2)
+    with col_c1_m:
+        cash_bookie_m = st.selectbox("Bookmaker de couverture :", ["Aucun (Freebets uniquement)"] + list(BOOKMAKERS.keys()), index=5, key="cash_b_m")
+    with col_c2_m:
+        if cash_bookie_m != "Aucun (Freebets uniquement)":
+            cash_solde_m = st.number_input("Bankroll Cash disponible (€)", value=500.0, step=50.0, key="cash_s_m")
+        else:
+            cash_solde_m = 0
+            
+    budgets_cash_m = {f"{cash_bookie_m} [CASH]": cash_solde_m} if cash_bookie_m != "Aucun (Freebets uniquement)" and cash_solde_m > 0 else {}
+    budgets_manuels = {**budgets_freebets_m, **budgets_cash_m}
+
+    st.markdown("---")
     nb_matchs_manuels = st.radio("Nombre de matchs à saisir", [2, 3], horizontal=True, format_func=lambda x: f"{x} matchs")
     
-    if len(budgets_manuels) == 0: st.warning("Veuillez sélectionner au moins un bookmaker.")
+    if len(budgets_freebets_m) == 0: st.warning("Veuillez sélectionner au moins un Freebet.")
     else:
         matchs_saisis = []
+        
+        bookies_needed_m = set(budgets_freebets_m.keys())
+        if cash_bookie_m != "Aucun (Freebets uniquement)": bookies_needed_m.add(cash_bookie_m)
+                    
         for i in range(nb_matchs_manuels):
             with st.expander(f"{COULEURS_MATCHS[i]} Configurer le Match {i+1}", expanded=True):
                 c_eq1, c_eq2 = st.columns(2)
@@ -471,7 +504,7 @@ elif page == "✍️ Page 3 : Saisie Manuelle":
                 
                 cotes_bookies_m = {}
                 st.markdown("---")
-                for b_name in budgets_manuels.keys():
+                for b_name in bookies_needed_m:
                     st.markdown(f"**Cotes sur {b_name}**")
                     c1, c2, c3 = st.columns(3)
                     v1 = c1.number_input("Victoire 1", value=2.00, min_value=1.01, step=0.01, format="%.2f", key=f"c1_{b_name}_{i}")
@@ -485,7 +518,7 @@ elif page == "✍️ Page 3 : Saisie Manuelle":
         with col_btn_m:
             calc_btn_m = st.button("Calculer la conversion", type="primary")
         with col_opt_m:
-            meilleur_taux_opt_m = st.checkbox("✅ Meilleur taux possible", value=False, key="mt_m", help="Cherche le meilleur pourcentage quitte à ignorer un bookmaker sélectionné.")
+            meilleur_taux_opt_m = st.checkbox("✅ Meilleur taux possible", value=False, key="mt_m")
 
         if calc_btn_m:
             with st.spinner("Optimisation en cours..."):
@@ -493,77 +526,72 @@ elif page == "✍️ Page 3 : Saisie Manuelle":
                 meilleure_allocation_m, meilleure_matrice_m, meilleur_budget_m = {}, {}, {}
                 
                 if meilleur_taux_opt_m:
-                    sous_ensembles_m = [s for r in range(1, len(budgets_manuels)+1) for s in itertools.combinations(budgets_manuels.keys(), r)]
+                    fb_keys_m = list(budgets_freebets_m.keys())
+                    cash_keys_m = list(budgets_cash_m.keys())
+                    sous_ensembles_m = []
+                    for r in range(1, len(fb_keys_m)+1):
+                        for s in itertools.combinations(fb_keys_m, r):
+                            sous_ensembles_m.append(list(s) + cash_keys_m)
                 else:
-                    sous_ensembles_m = [tuple(budgets_manuels.keys())]
+                    sous_ensembles_m = [list(budgets_manuels.keys())]
 
                 for subset in sous_ensembles_m:
                     current_budgets_m = {k: budgets_manuels[k] for k in subset}
-                    odds_matrix_m = {b: [np.prod([matchs_saisis[m_idx]["cotes"][b][out] for m_idx, out in enumerate(outcomes)]) for outcomes in itertools.product([0, 1, 2], repeat=nb_matchs_manuels)] for b in current_budgets_m.keys()}
+                    odds_matrix_m = {b: [np.prod([matchs_saisis[m_idx]["cotes"][b.replace(" [CASH]", "")][out] for m_idx, out in enumerate(outcomes)]) for outcomes in itertools.product([0, 1, 2], repeat=nb_matchs_manuels)] for b in current_budgets_m.keys()}
                     
                     profit_m, allocations_m = optimize_allocation(odds_matrix_m, current_budgets_m)
                     
                     if profit_m > 0:
-                        total_invest_m = sum(current_budgets_m.values())
-                        taux_m = profit_m / total_invest_m
+                        fb_used_m = sum(sum(allocs) for b, allocs in allocations_m.items() if "[CASH]" not in b)
+                        taux_m = profit_m / fb_used_m if fb_used_m > 0 else 0
                         
                         if meilleur_taux_opt_m:
                             if taux_m > meilleur_taux_val_m:
-                                meilleur_taux_val_m = taux_m
-                                meilleur_profit_m = profit_m
-                                meilleure_allocation_m = allocations_m
-                                meilleure_matrice_m = odds_matrix_m
-                                meilleur_budget_m = current_budgets_m
+                                meilleur_taux_val_m, meilleur_profit_m = taux_m, profit_m
+                                meilleure_allocation_m, meilleure_matrice_m, meilleur_budget_m = allocations_m, odds_matrix_m, current_budgets_m
                         else:
                             if profit_m > meilleur_profit_m:
-                                meilleur_profit_m = profit_m
-                                meilleur_taux_val_m = taux_m
-                                meilleure_allocation_m = allocations_m
-                                meilleure_matrice_m = odds_matrix_m
-                                meilleur_budget_m = current_budgets_m
+                                meilleur_profit_m, meilleur_taux_val_m = profit_m, taux_m
+                                meilleure_allocation_m, meilleure_matrice_m, meilleur_budget_m = allocations_m, odds_matrix_m, current_budgets_m
                 
                 if meilleur_profit_m > 0:
                     st.session_state['resultats_optimisation_p3'] = {
                         'profit': meilleur_profit_m, 'allocations': meilleure_allocation_m, 'combo': matchs_saisis, 
-                        'matrice': meilleure_matrice_m, 'budgets': meilleur_budget_m, 'total_utilise': sum(meilleur_budget_m.values())
+                        'matrice': meilleure_matrice_m, 'budgets': meilleur_budget_m
                     }
                 else:
-                    st.error("❌ Impossible de trouver une conversion rentable avec ces cotes.")
+                    st.error("❌ Impossible de trouver une conversion rentable.")
 
     if 'resultats_optimisation_p3' in st.session_state:
         res_m = st.session_state['resultats_optimisation_p3']
         st.markdown("---")
-        c1, c2, c3, c4 = st.columns(4)
-        c1.success(f"**{res_m['profit']:.2f} €**\n\nCash net")
-        c2.info(f"**{(res_m['profit'] / res_m['total_utilise']) * 100:.2f} %**\n\nConversion")
-        c3.metric("Tickets", sum(1 for allocs in res_m['allocations'].values() for mise in allocs if mise >= 0.10))
-        c4.metric("Dépense", f"{res_m['total_utilise']:.2f} €")
+        
+        total_fb_mises_m = sum(sum(m for m in allocs if m >= 0.10) for b, allocs in res_m['allocations'].items() if "[CASH]" not in b)
+        total_cash_immobilise_m = sum(sum(m for m in allocs if m >= 0.10) for b, allocs in res_m['allocations'].items() if "[CASH]" in b)
+        taux_reel_m = (res_m['profit'] / total_fb_mises_m * 100) if total_fb_mises_m > 0 else 0
 
-        # NOUVEAUTÉ : Tableau récapitulatif des investissements (Page 3)
-        st.markdown("### 🏦 Récapitulatif des Investissements")
-        recap_invest_m = []
-        for b_name, mises in res_m['allocations'].items():
-            total_mise_m = sum(m for m in mises if m >= 0.10)
-            if total_mise_m > 0:
-                recap_invest_m.append({
-                    "Bookmaker": b_name,
-                    "Total Misé": f"{total_mise_m:.2f} €"
-                })
-        if recap_invest_m:
-            st.dataframe(pd.DataFrame(recap_invest_m), use_container_width=True, hide_index=True)
+        c1, c2, c3, c4 = st.columns(4)
+        c1.success(f"**{res_m['profit']:.2f} €**\n\nBénéfice Net Cash")
+        c2.info(f"**{taux_reel_m:.2f} %**\n\nTaux Conversion")
+        c3.metric("Freebets Utilisés", f"{total_fb_mises_m:.2f} €")
+        c4.metric("Cash Immobilisé", f"{total_cash_immobilise_m:.2f} €")
 
         outcomes_indices_m = list(itertools.product([0, 1, 2], repeat=nb_matchs_manuels))
         nom_i_m = lambda m, i, idx: f"{COULEURS_MATCHS[idx]} {m['Home'] if i == 0 else 'Nul' if i == 1 else m['Away']}"
 
-        for b_name, mises in res_m['allocations'].items():
+        for b_name_brut, mises in res_m['allocations'].items():
+            b_name = b_name_brut.replace(" [CASH]", "")
+            is_cash = "[CASH]" in b_name_brut
+            label_type = "💶 CASH" if is_cash else "🎁 FREEBET"
+            
             tickets_m = []
             for i, mise in enumerate(mises):
                 if mise >= 0.10:
                     tickets_m.append({
                         "✅ Fait": False,
                         "COMBINÉ": "  x  ".join([f"{nom_i_m(res_m['combo'][m_idx], out, m_idx)} ({res_m['combo'][m_idx]['cotes'][b_name][out]:.2f})" for m_idx, out in enumerate(outcomes_indices_m[i])]), 
-                        "COTE": f"{res_m['matrice'][b_name][i]:.2f}", "MISE": f"{mise:.2f} €", "GAIN NET": f"{mise * (res_m['matrice'][b_name][i] - 1):.2f} €"
+                        "COTE": f"{res_m['matrice'][b_name_brut][i]:.2f}", "MISE": f"{mise:.2f} €", "TYPE": label_type
                     })
             if tickets_m:
-                with st.expander(f"🔴 Tickets sur {b_name}", expanded=True):
-                    st.data_editor(pd.DataFrame(tickets_m), column_config={"✅ Fait": st.column_config.CheckboxColumn("✅ Fait", default=False)}, disabled=["COMBINÉ", "COTE", "MISE", "GAIN NET"], hide_index=True, use_container_width=True, key=f"ed_m_{b_name}")
+                with st.expander(f"🔴 Tickets sur {b_name} ({label_type})", expanded=True):
+                    st.data_editor(pd.DataFrame(tickets_m), column_config={"✅ Fait": st.column_config.CheckboxColumn("✅ Fait", default=False)}, disabled=["COMBINÉ", "COTE", "MISE", "TYPE"], hide_index=True, use_container_width=True, key=f"ed_m_{b_name_brut}")
