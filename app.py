@@ -112,7 +112,7 @@ def fetch_all_odds():
 
     return tous_les_matchs, api_error
 
-# 🚨 MOTEUR MATHÉMATIQUE (Gère la déduction du Cash ET LE VERROUILLAGE DES MISES (Anti-chute))
+# 🚨 MOTEUR MATHÉMATIQUE (Gère la déduction du Cash ET LE VERROUILLAGE DES MISES)
 def optimize_allocation(odds_matrix, budgets, locked_mises=None):
     if locked_mises is None: locked_mises = {}
     
@@ -143,13 +143,12 @@ def optimize_allocation(odds_matrix, budgets, locked_mises=None):
     A_ub_total = np.vstack((A_ub, A_budget))
     b_ub_total = np.concatenate((b_ub, b_budget))
     
-    # VERROUILLAGE DES MISES (TICKETS DEJA PLACÉS)
     bounds = []
     for k, b_name in enumerate(bookies):
         for j in range(O):
             if b_name in locked_mises and j in locked_mises[b_name]:
                 val = locked_mises[b_name][j]
-                bounds.append((val, val)) # Bloque mathématiquement la mise à cette valeur exacte
+                bounds.append((val, val)) 
             else:
                 bounds.append((0, None))
     bounds.append((0, None))
@@ -159,7 +158,7 @@ def optimize_allocation(odds_matrix, budgets, locked_mises=None):
 
     return res.x[-1], {b_name: res.x[k * O : (k + 1) * O] for k, b_name in enumerate(bookies)}
 
-# 🔄 CALLBACK ANTI-CHUTE (Se déclenche dès qu'une cote est modifiée)
+# 🔄 CALLBACK ANTI-CHUTE 
 def on_ticket_change(page_key, b_name_brut):
     ed_key = f"ed_{page_key}_{b_name_brut}"
     edits = st.session_state[ed_key]["edited_rows"]
@@ -187,7 +186,7 @@ def on_ticket_change(page_key, b_name_brut):
             locked_mises[bk] = {}
             for t in t_list:
                 if t["✅ Fait"]:
-                    locked_mises[bk][t["id"]] = t["MISE"] # On verrouille les tickets placés !
+                    locked_mises[bk][t["id"]] = t["MISE"] 
                     
         profit, allocations = optimize_allocation(res['matrice'], res['budgets'], locked_mises)
         
@@ -196,7 +195,7 @@ def on_ticket_change(page_key, b_name_brut):
             res['allocations'] = allocations
             for bk, t_list in res['tickets'].items():
                 for t in t_list:
-                    if not t["✅ Fait"]: # On met à jour visuellement les tickets restants
+                    if not t["✅ Fait"]: 
                         t["MISE"] = allocations[bk][t["id"]]
             st.session_state[res_key] = res
         else:
@@ -318,7 +317,13 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                             mf["cotes"][m["bookmaker"]] = m["cotes"]
                             trouve = True
                             break
-                    if not trouve: matchs_fusionnes.append({"Home": m["original_home"], "Away": m["original_away"], "cotes": {m["bookmaker"]: m["cotes"]}})
+                    if not trouve: 
+                        # CORRECTION DE L'ERREUR ICI (Ajout de home et away)
+                        matchs_fusionnes.append({
+                            "Home": m["original_home"], "Away": m["original_away"], 
+                            "home": m["home"], "away": m["away"], 
+                            "cotes": {m["bookmaker"]: m["cotes"]}
+                        })
 
                 matchs_valides = sorted([m for m in matchs_fusionnes if len(m["cotes"]) >= 1], key=lambda x: np.mean([calculer_trj(c) for c in x["cotes"].values()]), reverse=True)
                 
@@ -343,13 +348,12 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                             if profit > 0:
                                 fb_used = sum(sum(allocs) for b, allocs in allocations.items() if "[CASH]" not in b)
                                 taux = profit / fb_used if fb_used > 0 else 0
-                                if col_opt.session_state.get('meilleur_taux_opt', False): # Handle dynamic state check
+                                if col_opt.session_state.get('meilleur_taux_opt', False): 
                                     if taux > meilleur_taux_val: meilleur_taux_val, meilleur_profit, meilleure_allocation, meilleur_combo, meilleure_matrice, meilleur_budget = taux, profit, allocations, combo, odds_matrix, current_budgets
                                 else:
                                     if profit > meilleur_profit: meilleur_profit, meilleur_taux_val, meilleure_allocation, meilleur_combo, meilleure_matrice, meilleur_budget = profit, taux, allocations, combo, odds_matrix, current_budgets
 
                     if meilleur_combo is not None:
-                        # 📦 CREATION DE LA STRUCTURE DES TICKETS POUR LE RECALCUL
                         tickets_dict = {}
                         outcomes_indices = list(itertools.product([0, 1, 2], repeat=nb_matchs))
                         nom_i = lambda m, i, idx: f"{COULEURS_MATCHS[idx]} {m['Home'] if i == 0 else 'Nul' if i == 1 else m['Away']}"
