@@ -112,7 +112,7 @@ def fetch_all_odds():
 
     return tous_les_matchs, api_error
 
-# 🚨 MOTEUR MATHÉMATIQUE (Gère la déduction du Cash ET LE VERROUILLAGE DES MISES)
+# 🚨 MOTEUR MATHÉMATIQUE
 def optimize_allocation(odds_matrix, budgets, locked_mises=None):
     if locked_mises is None: locked_mises = {}
     
@@ -287,6 +287,9 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
     nb_matchs = st.radio("Nombre de matchs à combiner", [2, 3], horizontal=True)
 
     col_btn, col_opt = st.columns([1, 2])
+    # CORRECTION : On assigne la checkbox à une variable claire
+    meilleur_taux_opt = col_opt.checkbox("✅ Meilleur taux possible", value=False)
+    
     if col_btn.button("Calculer la conversion", type="primary"):
         if not budgets_freebets: st.error("Sélectionne au moins un bookmaker de Freebets avec solde > 0.")
         else:
@@ -318,7 +321,6 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                             trouve = True
                             break
                     if not trouve: 
-                        # CORRECTION DE L'ERREUR ICI (Ajout de home et away)
                         matchs_fusionnes.append({
                             "Home": m["original_home"], "Away": m["original_away"], 
                             "home": m["home"], "away": m["away"], 
@@ -333,7 +335,7 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                     meilleure_allocation, meilleur_combo, meilleure_matrice, meilleur_budget = {}, None, {}, {}
                     sous_ensembles = []
                     
-                    if col_opt.checkbox("✅ Meilleur taux possible", value=False):
+                    if meilleur_taux_opt:
                         for r in range(1, len(budgets_freebets)+1):
                             for s in itertools.combinations(budgets_freebets.keys(), r):
                                 sous_ensembles.append(list(s) + list(budgets_cash.keys()))
@@ -348,7 +350,8 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                             if profit > 0:
                                 fb_used = sum(sum(allocs) for b, allocs in allocations.items() if "[CASH]" not in b)
                                 taux = profit / fb_used if fb_used > 0 else 0
-                                if col_opt.session_state.get('meilleur_taux_opt', False): 
+                                
+                                if meilleur_taux_opt: 
                                     if taux > meilleur_taux_val: meilleur_taux_val, meilleur_profit, meilleure_allocation, meilleur_combo, meilleure_matrice, meilleur_budget = taux, profit, allocations, combo, odds_matrix, current_budgets
                                 else:
                                     if profit > meilleur_profit: meilleur_profit, meilleur_taux_val, meilleure_allocation, meilleur_combo, meilleure_matrice, meilleur_budget = profit, taux, allocations, combo, odds_matrix, current_budgets
@@ -468,13 +471,16 @@ elif page == "✍️ Page 3 : Saisie Manuelle":
                 matchs_saisis.append({"Home": home, "Away": away, "cotes": cotes_bookies_m})
 
         col_btn_m, col_opt_m = st.columns([1, 2])
+        # CORRECTION : Idem pour la page 3
+        meilleur_taux_opt_m = col_opt_m.checkbox("✅ Meilleur taux possible", value=False, key="optm")
+        
         if col_btn_m.button("Calculer la conversion", type="primary"):
             with st.spinner("Optimisation en cours..."):
                 meilleur_profit_m, meilleur_taux_val_m = 0, 0
                 meilleure_alloc_m, meilleure_matrice_m, meilleur_budget_m = {}, {}, {}
                 sous_ensembles_m = []
                 
-                if col_opt_m.checkbox("✅ Meilleur taux possible", value=False, key="optm"):
+                if meilleur_taux_opt_m:
                     for r in range(1, len(budgets_fb_m)+1):
                         for s in itertools.combinations(budgets_fb_m.keys(), r):
                             sous_ensembles_m.append(list(s) + list(budgets_cash_m.keys()))
@@ -488,7 +494,8 @@ elif page == "✍️ Page 3 : Saisie Manuelle":
                     if profit > 0:
                         fb_used = sum(sum(allocs) for b, allocs in allocations.items() if "[CASH]" not in b)
                         taux = profit / fb_used if fb_used > 0 else 0
-                        if col_opt_m.session_state.get('optm', False):
+                        
+                        if meilleur_taux_opt_m:
                             if taux > meilleur_taux_val_m: meilleur_taux_val_m, meilleur_profit_m, meilleure_alloc_m, meilleure_matrice_m, meilleur_budget_m = taux, profit, allocations, odds_matrix, current_budgets
                         else:
                             if profit > meilleur_profit_m: meilleur_profit_m, meilleur_taux_val_m, meilleure_alloc_m, meilleure_matrice_m, meilleur_budget_m = profit, taux, allocations, odds_matrix, current_budgets
