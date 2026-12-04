@@ -43,6 +43,7 @@ BOOKMAKERS = {
     "PMU Sport": "pmu_fr",
     "Bet365 (Local)": "bet365_maison"
 }
+BOOKMAKER_NAMES = {key: name.replace(" (FR)", "") for name, key in BOOKMAKERS.items()}
 
 # --- FONCTIONS UTILISATEURS ---
 def calculer_taux_conversion_combine(match1, match2, match3):
@@ -348,8 +349,9 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
             cash_solde = st.number_input("Bankroll Cash disponible (€)", value=500.0, step=50.0, help="Ceci est un plafond, l'algorithme n'utilisera que le minimum syndical.")
         else:
             cash_solde = 0
-            
-    budgets_cash = {f"{cash_bookie} [CASH]": cash_solde} if cash_bookie != "Aucun (Freebets uniquement)" and cash_solde > 0 else {}
+
+    cash_bookie_name = BOOKMAKER_NAMES[BOOKMAKERS[cash_bookie]] if cash_bookie != "Aucun (Freebets uniquement)" else None
+    budgets_cash = {f"{cash_bookie_name} [CASH]": cash_solde} if cash_bookie_name and cash_solde > 0 else {}
     budgets_actifs = {**budgets_freebets, **budgets_cash}
 
     st.markdown("---")
@@ -375,15 +377,12 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                     h, a = match['home_team'], match['away_team']
                     
                     bookies_needed = set(budgets_freebets.keys())
-                    if cash_bookie != "Aucun (Freebets uniquement)": bookies_needed.add(cash_bookie)
+                    if cash_bookie_name:
+                        bookies_needed.add(cash_bookie_name)
                     
                     for b in match.get("bookmakers", []):
                         b_key = b["key"].lower()
-                        b_name = "Winamax" if b_key == "winamax_fr" else \
-                                 "Betclic" if b_key == "betclic_fr" else \
-                                 "Unibet" if b_key == "unibet_fr" else \
-                                 "PMU Sport" if b_key == "pmu_fr" else \
-                                 "Bet365 (Local)" if b_key == "bet365_maison" else None
+                        b_name = BOOKMAKER_NAMES.get(b_key)
                         
                         if b_name and b_name in bookies_needed:
                             h2h = next((m for m in b["markets"] if m["key"] == "h2h"), None)
@@ -549,7 +548,8 @@ elif page == "✍️ Page 3 : Saisie Manuelle":
     col_c1, col_c2 = st.columns(2)
     cash_b_m = col_c1.selectbox("Bookmaker de couverture :", ["Aucun (Freebets uniquement)"] + list(BOOKMAKERS.keys()), index=5, key="cb")
     cash_s_m = col_c2.number_input("Bankroll Cash disponible (€)", value=500.0, step=50.0, key="cs") if cash_b_m != "Aucun (Freebets uniquement)" else 0
-    budgets_cash_m = {f"{cash_b_m} [CASH]": cash_s_m} if cash_b_m != "Aucun (Freebets uniquement)" and cash_s_m > 0 else {}
+    cash_b_name_m = BOOKMAKER_NAMES[BOOKMAKERS[cash_b_m]] if cash_b_m != "Aucun (Freebets uniquement)" else None
+    budgets_cash_m = {f"{cash_b_name_m} [CASH]": cash_s_m} if cash_b_name_m and cash_s_m > 0 else {}
     budgets_actifs_m = {**budgets_fb_m, **budgets_cash_m}
 
     st.markdown("---")
@@ -559,7 +559,8 @@ elif page == "✍️ Page 3 : Saisie Manuelle":
     else:
         matchs_saisis = []
         bookies_needed_m = set(budgets_fb_m.keys())
-        if cash_b_m != "Aucun (Freebets uniquement)": bookies_needed_m.add(cash_b_m)
+        if cash_b_name_m:
+            bookies_needed_m.add(cash_b_name_m)
                     
         for i in range(nb_matchs_m):
             with st.expander(f"{COULEURS_MATCHS[i]} Configurer le Match {i+1}", expanded=True):
