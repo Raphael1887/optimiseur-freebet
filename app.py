@@ -12,7 +12,7 @@ try:
     api_keys_str = st.secrets["ODDS_API_KEYS"]
     API_KEYS = [k.strip() for k in api_keys_str.split(",")]
 except:
-    API_KEYS = ["CLE_SECOURS_1"] 
+    API_KEYS = []
 
 JSONBIN_ID = "6abe7d9cac6210605a09801d"
 JSONBIN_KEY = "$2a$10$WjOt79lOb8qEpwu5tkp5oucKNEuD7ajfjMcQ0h6m6NiWzjaIaxQDi"
@@ -63,28 +63,40 @@ def calculer_trj(cotes):
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_all_odds():
     tous_les_matchs = []
-    api_error = None
+    api_error = None if API_KEYS else "Clé API manquante : configure ODDS_API_KEYS dans les secrets Streamlit."
     cle_index = 0
     
     with httpx.Client(timeout=15.0) as client:
         # 1. Extraction The-Odds-API
         for sport in CHAMPIONNATS:
-            if api_error and "Toutes les clés" in api_error: break
+            if api_error and "Toutes les clés" in api_error:
+                break
             succes = False
             while not succes and cle_index < len(API_KEYS):
                 cle_active = API_KEYS[cle_index]
                 url = f"https://api.the-odds-api.com/v4/sports/{sport}/odds/"
-                response = client.get(url, params={"apiKey": cle_active, "regions": REGIONS, "markets": MARKETS, "dateFormat": "iso"})
+                try:
+                    response = client.get(url, params={"apiKey": cle_active, "regions": REGIONS, "markets": MARKETS, "dateFormat": "iso"})
+                except httpx.RequestError as exc:
+                    print(f"Erreur de connexion The-Odds-API ({type(exc).__name__}).")
+                    api_error = "Impossible de joindre The-Odds-API. Vérifie la connexion et réessaie."
+                    cle_index = len(API_KEYS)
+                    succes = True
+                    continue
                 
                 if response.status_code == 200:
-                    events = response.json()
-                    tous_les_matchs.extend([(sport, match) for match in events])
+                    try:
+                        events = response.json()
+                        tous_les_matchs.extend((sport, match) for match in events)
+                    except ValueError:
+                        api_error = f"Réponse invalide de The-Odds-API pour {CHAMPIONNATS_FR[sport]}."
                     succes = True
-                    api_error = None
                 elif response.status_code in [429, 401]:
                     cle_index += 1
-                    if cle_index >= len(API_KEYS): api_error = "Erreur quotas API."
+                    if cle_index >= len(API_KEYS):
+                        api_error = "Toutes les clés API sont invalides ou leur quota est épuisé."
                 else:
+                    api_error = f"The-Odds-API a renvoyé une erreur HTTP {response.status_code} pour {CHAMPIONNATS_FR[sport]}."
                     succes = True 
 
         # 2. Extraction JSONBin (Bet365 Local)
@@ -121,7 +133,7 @@ def fetch_all_odds():
         except Exception as e:
             print(f"Erreur chargement JSONBin : {e}")
 
-    return tous_les_matchs, api_error
+    return tous_les_matchs, api_error, datetime.datetime.now(datetime.timezone.utc)
 
 # 🚨 MOTEUR MATHÉMATIQUE (Déduction du Cash + Verrouillage Anti-Chute)
 def optimize_allocation(odds_matrix, budgets, locked_mises=None):
@@ -228,7 +240,31 @@ if st.sidebar.button("🔄 Rafraîchir toutes les cotes API"):
         if key in st.session_state: del st.session_state[key]
     st.sidebar.success("Cache vidé !")
 
-raw_data, api_error = fetch_all_odds()
+raw_data, api_error, fetched_at = fetch_all_odds()
+st.sidebar.caption(f"Dernière récupération : {fetched_at.strftime('%d/%m/%Y à %H:%M:%S UTC')}")
+
+winamax_updates = []
+for _, match in raw_data:
+    for bookmaker in match.get("bookmakers", []):
+        if bookmaker.get("key", "").lower() == "winamax_fr" and bookmaker.get("last_update"):
+            updated_at = pd.to_datetime(bookmaker["last_update"], utc=True, errors="coerce")
+            if pd.notna(updated_at):
+                winamax_updates.append(updated_at)
+
+if winamax_updates:
+    winamax_last_update = max(winamax_updates)
+    st.sidebar.caption(f"Dernière cote Winamax fournie : {winamax_last_update.strftime('%d/%m/%Y à %H:%M:%S UTC')}")
+    if datetime.datetime.now(datetime.timezone.utc) - winamax_last_update.to_pydatetime() > datetime.timedelta(hours=24):
+        st.sidebar.warning(
+            "Les cotes Winamax reçues de l’API datent de plus de 24 h. "
+            "Le bouton de rafraîchissement ne peut pas forcer le fournisseur à actualiser ses cotes."
+        )
+else:
+    st.sidebar.warning("Aucune cote Winamax reçue de l’API pour le moment.")
+
+if api_error:
+    st.warning(api_error)
+
 COULEURS_MATCHS = ["🔵", "🟢", "🟠"]
 
 # ==========================================
@@ -242,7 +278,6 @@ if page == "🔍 Page 1 : Mono-Bookmaker":
     if st.button(f"🔍 Chercher sur {nom_bookmaker}"):
         matchs_bookie = []
         with st.spinner("Analyse en cours..."):
-            if api_error: st.error(api_error)
             for sport, match in raw_data:
                 data_bookie = next((b for b in match.get("bookmakers", []) if bookmaker_key == b["key"].lower()), None)
                 if data_bookie:
