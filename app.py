@@ -5,7 +5,7 @@ import pandas as pd
 import datetime
 import numpy as np
 from scipy.optimize import linprog
-from thefuzz import fuzz
+from match_utils import meme_evenement
 
 # --- CONFIGURATION API ET JSONBIN ---
 try:
@@ -394,6 +394,8 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                                     c2 = next((o["price"] for o in h2h["outcomes"] if o["name"].strip().lower() == a.strip().lower()), h2h["outcomes"][2]["price"])
                                     
                                     tous_les_matchs_bruts.append({
+                                        "sport": sport, "event_id": match.get("id"),
+                                        "commence_time": match.get("commence_time"),
                                         "home": h.strip().lower(), "away": a.strip().lower(),
                                         "original_home": h, "original_away": a,
                                         "bookmaker": b_name, "cotes": [c1, cN, c2],
@@ -405,7 +407,7 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                 for m in tous_les_matchs_bruts:
                     trouve = False
                     for mf in matchs_fusionnes:
-                        if fuzz.ratio(m["home"], mf["home"]) > 55 and fuzz.ratio(m["away"], mf["away"]) > 55:
+                        if meme_evenement(m, mf):
                             mf["cotes"][m["bookmaker"]] = m["cotes"]
                             trouve = True
                             break
@@ -414,6 +416,8 @@ elif page == "🧠 Page 2 : Répartition Multi-Bookmakers":
                         matchs_fusionnes.append({
                             "Home": m["original_home"], "Away": m["original_away"],
                             "Date": m["date"], "Championnat": m["champ"],
+                            "sport": m["sport"], "event_id": m["event_id"],
+                            "commence_time": m["commence_time"],
                             "home": m["home"], "away": m["away"],
                             "cotes": {m["bookmaker"]: m["cotes"]}
                         })

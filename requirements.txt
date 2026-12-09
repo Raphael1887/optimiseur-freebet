@@ -2,4 +2,3 @@ streamlit
 httpx
 pandas
 scipy
-thefuzz
